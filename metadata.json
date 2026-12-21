@@ -1,0 +1,8 @@
+{
+  "name": "Telecom Predictive Simulation System",
+  "description": "Plateforme multi-agents IA de prédiction, simulation théorique télécoms et détection d'anomalies (normal, risk, critique) à partir des logs d'équipements.",
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ],
+  "requestFramePermissions": []
+}

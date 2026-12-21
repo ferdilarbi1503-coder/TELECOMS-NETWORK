@@ -1,0 +1,25 @@
+# Dépendances
+node_modules/
+
+# Builds (régénérés par `npm run build`)
+dist/
+dist-server/
+
+# Secrets : seul .env.example est versionné
+.env
+.env.*
+!.env.example
+
+# Journaux
+*.log
+npm-debug.log*
+
+# Restes de l'ancienne version Python (bytecode uniquement)
+__pycache__/
+*.pyc
+
+# Éditeurs et système
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
