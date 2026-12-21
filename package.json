@@ -2,6 +2,7 @@
   "name": "telecom-predictive-simulation-system",
   "private": true,
   "version": "1.0.0",
+  "license": "UNLICENSED",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",

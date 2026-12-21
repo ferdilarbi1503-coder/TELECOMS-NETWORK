@@ -70,3 +70,9 @@ Colonnes reconnues à l'import (avec alias français et anglais) : `timestamp`, 
 | GET | `/api/equipment-logs/stream` | Flux SSE des journaux d'équipements |
 | POST | `/api/agents/ai-brief` | Synthèse Gemini |
 | GET | `/health` | État des composants |
+
+## Licence
+
+Copyright (c) 2026 FERDI larbi. Tous droits réservés : le code est visible publiquement, mais aucune licence libre n'est accordée. Voir [LICENSE](LICENSE).
+
+Le fichier `data/openrainer_lepida_fh_real.csv` n'est pas concerné : il reste sous licence CC BY 4.0 (Lepida S.c.p.A., OpenRainER-CML).

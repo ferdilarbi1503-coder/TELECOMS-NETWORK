@@ -1,0 +1,46 @@
+Copyright (c) 2026 FERDI larbi
+Tous droits réservés. / All rights reserved.
+
+FRANÇAIS
+
+Ce logiciel et son code source sont la propriété exclusive de FERDI larbi.
+
+Le code est rendu visible publiquement sur GitHub, mais aucune licence libre
+n'est accordée. Sauf autorisation écrite préalable du titulaire des droits,
+il est interdit de copier, modifier, fusionner, publier, distribuer,
+sous-licencier ou vendre tout ou partie de ce logiciel.
+
+Seuls restent permis les droits accordés par les Conditions d'utilisation de
+GitHub pour les dépôts publics : consulter le code et le dupliquer (« fork »)
+au moyen des fonctionnalités de GitHub.
+
+Exception : le fichier data/openrainer_lepida_fh_real.csv n'est pas couvert
+par ce texte. Il provient du jeu de données OpenRainER-CML de Lepida S.c.p.A.
+(DOI 10.5281/zenodo.10593848) et reste soumis à sa propre licence,
+Creative Commons Attribution 4.0 International (CC BY 4.0).
+
+LE LOGICIEL EST FOURNI « EN L'ÉTAT », SANS GARANTIE D'AUCUNE SORTE.
+
+Pour toute demande d'autorisation : ferdilarbi1503@gmail.com
+
+ENGLISH
+
+This software and its source code are the exclusive property of FERDI larbi.
+
+The code is publicly visible on GitHub, but no open-source licence is
+granted. Without prior written permission from the copyright holder, you may
+not copy, modify, merge, publish, distribute, sublicense or sell all or part
+of this software.
+
+The only rights granted are those given by the GitHub Terms of Service for
+public repositories: viewing the code and forking it through GitHub's
+features.
+
+Exception: the file data/openrainer_lepida_fh_real.csv is not covered by
+this notice. It comes from the OpenRainER-CML dataset by Lepida S.c.p.A.
+(DOI 10.5281/zenodo.10593848) and remains under its own licence, Creative
+Commons Attribution 4.0 International (CC BY 4.0).
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
+
+Permission requests: ferdilarbi1503@gmail.com
