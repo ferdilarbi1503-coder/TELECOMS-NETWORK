@@ -467,7 +467,7 @@ function parseSyslogLine(line: string, idx: number): EquipmentLogEntry | null {
 export function detectLogOrigin(
   content: string,
   fileName: string,
-  format: 'csv' | 'json' | 'syslog' | 'sample' | 'excel',
+  format: 'csv' | 'json' | 'syslog' | 'sample' | 'excel' | 'snmp',
   entries: EquipmentLogEntry[]
 ): { sourceName: string; originLabel: string } {
   const safeName = fileName.replace(/[^\w.\-() ]+/g, '_').slice(0, 100);
@@ -1087,8 +1087,8 @@ export function runLogTrainingAgent(options: {
   entries?: EquipmentLogEntry[];
   sourceName?: string;
   detectedOriginLabel?: string;
-  ingestionMethod?: 'csv_upload' | 'excel_upload' | 'equipment_logs' | 'startup';
-  detectedFormat?: 'csv' | 'json' | 'syslog' | 'sample' | 'excel';
+  ingestionMethod?: 'csv_upload' | 'excel_upload' | 'snmp_live' | 'equipment_logs' | 'startup';
+  detectedFormat?: 'csv' | 'json' | 'syslog' | 'sample' | 'excel' | 'snmp';
   skippedRows?: number;
   warnings?: string[];
   horizonMinutes?: number;

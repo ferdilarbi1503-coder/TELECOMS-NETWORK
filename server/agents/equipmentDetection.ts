@@ -119,7 +119,7 @@ function techFromNodeName(nodeId: string): TechPresetId | null {
   return null;
 }
 
-function vendorFromOid(oid: string): { vendor: string; enterprise: number } | null {
+export function vendorFromOid(oid: string): { vendor: string; enterprise: number } | null {
   const m = oid.trim().replace(/^\./, '').match(/^1\.3\.6\.1\.4\.1\.(\d+)/);
   if (!m) return null;
   const n = Number(m[1]);

@@ -1,0 +1,35 @@
+{
+  "_commentaire": "Copiez ce fichier en config/snmp.json (non versionné : il contient les communautés et les clés SNMPv3), puis remplacez les adresses de documentation 192.0.2.x par celles de vos équipements.",
+  "poll_interval_sec": 60,
+  "timeout_ms": 3000,
+  "retries": 1,
+  "max_measurements": 20000,
+  "analysis_min_interval_sec": 60,
+  "traps": {
+    "enabled": true,
+    "port": 1162,
+    "communities": ["public"]
+  },
+  "targets": [
+    {
+      "host": "192.0.2.10",
+      "version": "2c",
+      "community": "public",
+      "node_id": "FH-SITE-A"
+    },
+    {
+      "host": "192.0.2.11",
+      "version": "3",
+      "user": {
+        "name": "supervision",
+        "level": "authPriv",
+        "auth_protocol": "sha256",
+        "auth_key": "remplacez-moi-auth",
+        "priv_protocol": "aes",
+        "priv_key": "remplacez-moi-priv"
+      },
+      "interfaces": [1],
+      "_commentaire": "Les niveaux radio (RSL, TSL, SNR…) sont dans la MIB du constructeur. Ajoutez par exemple \"metrics\": { \"rx_power_dbm\": { \"oid\": \"<OID de la MIB constructeur>\", \"scale\": 0.1 } } avec l'OID exact relevé dans la MIB de votre modèle."
+    }
+  ]
+}

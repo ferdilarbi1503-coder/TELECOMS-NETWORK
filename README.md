@@ -24,12 +24,14 @@ NODE_ENV=production npm start   # sert le build de production
 
 ## Configuration
 
-Copier `.env.example` en `.env`. Les deux variables sont facultatives :
+Copier `.env.example` en `.env`. Toutes les variables sont facultatives :
 
 | Variable | Effet |
 |---|---|
 | `GEMINI_API_KEY` | Active la synthèse IA en langage naturel (`POST /api/agents/ai-brief`). Sans clé, l'endpoint répond 503. |
 | `EQUIPMENT_LOGS_API_URL` | URL http(s) d'une API qui renvoie des journaux (JSON, CSV ou Syslog). Sans elle, le visualiseur réutilise les journaux déjà chargés. |
+| `SNMP_CONFIG` | Chemin du fichier de configuration SNMP (par défaut `config/snmp.json`). |
+| `SNMP_AUTOSTART` | `1` pour démarrer la collecte SNMP au lancement du serveur. |
 
 Le port est fixé à 3000 dans [server/config.ts](server/config.ts).
 
@@ -76,6 +78,37 @@ Ce jeu ne contient **pas** de liaison radio ni de mesure RSL, SNR ou BER. Il ser
 
 Pour chaque équipement, le serveur déduit le constructeur, le modèle et la technologie, puis affiche les indices utilisés et un niveau de confiance. Les indices sont le numéro d'entreprise IANA du sysObjectID, les signatures constructeur (Huawei, Ericsson, Nokia, Ceragon, SIAE, ZTE, Aviat, Cisco, Juniper…, y compris leurs noms chinois 华为, 中兴…), la fréquence et le nom de l'équipement. Les fonctions de cœur de réseau (SMF, AMF, PCF, MME…) sont reconnues comme telles, et aucune technologie radio ne leur est attribuée. Cette détection fonctionne par **règles déterministes** et n'est pas un modèle d'apprentissage. Quand la technologie manque dans les mesures, celle qui a été détectée la complète, sauf si elle ne repose que sur le nom.
 
+### Collecte SNMP en temps réel
+
+Le serveur interroge les équipements en SNMP v1, v2c ou v3 à intervalle régulier, et reçoit leurs traps. Le panneau « Collecte SNMP en temps réel » de l'onglet Agent 1 démarre et arrête la collecte, et affiche l'état de chaque équipement. Démarrer la collecte remplace les données affichées. Importer un autre jeu de données l'arrête.
+
+**Configuration.** Copiez [config/snmp.example.json](config/snmp.example.json) en `config/snmp.json`. Ce fichier contient les communautés et les clés SNMPv3 : il n'est pas versionné, et l'API ne l'expose jamais. Les équipements à interroger viennent uniquement de ce fichier, jamais d'une requête HTTP.
+
+**Mesures relevées sur les MIB standard :**
+
+| Mesure | Source |
+|---|---|
+| Identification (constructeur, technologie) | `sysDescr`, `sysObjectID`, `sysName` (SNMPv2-MIB), puis la détection automatique |
+| Débit reçu et émis, capacité | Compteurs d'octets IF-MIB (64 bits `ifHCInOctets`/`ifHCOutOctets` si présents, sinon 32 bits), `ifHighSpeed`/`ifSpeed` |
+| CPU | `hrProcessorLoad` (HOST-RESOURCES-MIB) |
+| Température | Capteurs en degrés Celsius de l'ENTITY-SENSOR-MIB (RFC 3433) |
+
+Le débit est calculé par différence de compteurs entre deux interrogations : le premier débit apparaît donc à la deuxième interrogation. Les compteurs 32 bits qui repassent par zéro sont corrigés, et un redémarrage (`sysUpTime` qui recule) n'est pas pris pour un pic de trafic. Par défaut, seule l'interface active la plus chargée est comptée : additionner tous les ports compterait deux fois le trafic qui traverse l'équipement. La liste `interfaces` (des ifIndex) permet de choisir les ports.
+
+**Niveaux radio (RSL, TSL, SNR, BER…).** Ils ne sont dans aucune MIB standard : chaque constructeur les publie dans sa propre MIB. Déclarez l'OID relevé dans la MIB de votre modèle, avec un facteur d'échelle si l'équipement donne des dixièmes de dB :
+
+```json
+"metrics": { "rx_power_dbm": { "oid": "<OID de la MIB constructeur>", "scale": 0.1 } }
+```
+
+Mesures possibles : `rx_power_dbm`, `tx_power_dbm`, `snr_db`, `ber`, `temperature_c`, `frequency_ghz`, `bandwidth_mhz`, `latency_ms`, `packet_loss_pct`, `capacity_mbps`. Une mesure qui n'est pas relevée reste marquée « manquante » et n'est jamais utilisée pour entraîner l'agent 1.
+
+**Traps.** Le récepteur écoute sur le port UDP `traps.port` et n'accepte que les communautés (`traps.communities`) et les utilisateurs SNMPv3 (`traps.users`) déclarés. Le port standard est 162. Sous Linux, il demande des droits administrateur ; sous Windows, il peut être occupé par le service « Interruption SNMP ». L'exemple utilise donc 1162 : configurez vos équipements pour envoyer leurs traps vers ce port. Les traps sont traités ainsi :
+
+- `linkDown` devient une alarme majeure, avec coupure de service probable. Le `linkUp` de la même interface la lève ;
+- `coldStart` devient une alarme majeure (redémarrage), `warmStart` et `authenticationFailure` des avertissements ;
+- les traps constructeur sont enregistrés avec leur OID et le constructeur, déduit du numéro d'entreprise IANA. Leur sévérité reste « avertissement », car elle n'est pas déterminable sans la MIB du constructeur.
+
 ## Limites connues
 
 - **Score de risque « GNN »** ([server/gnnModel.ts](server/gnnModel.ts)) : il apprend sur des pseudo-étiquettes heuristiques (seuils SNR, BER, température, Rx, charge), pas sur un historique de pannes réelles. Il reproduit donc ces seuils plus qu'il ne les prédit.
@@ -92,6 +125,9 @@ Pour chaque équipement, le serveur déduit le constructeur, le modèle et la te
 | POST | `/api/agents/upload-excel` | Import d'un classeur Excel (`fileName`, `contentBase64`, `horizonMinutes`, `epochs`) |
 | GET | `/api/equipment` | Équipements détectés, avec les indices et le niveau de confiance |
 | GET | `/api/alarms` | Alarmes importées (`node_id`, `active=1`, `limit`) |
+| GET | `/api/snmp/status` | État de la collecte SNMP (équipements, dernières valeurs, traps), sans aucun secret |
+| POST | `/api/snmp/start` | Démarre la collecte SNMP selon `config/snmp.json` |
+| POST | `/api/snmp/stop` | Arrête la collecte SNMP et le récepteur de traps |
 | GET | `/api/kpis` | KPI bruts importés, résumés par série (`node_id`, `name` ; les deux ensemble renvoient les valeurs) |
 | POST | `/api/agents/theoretical` | Modifie les paramètres de la simulation théorique |
 | GET/POST | `/api/agents/thresholds` | Lit ou modifie les seuils de détection |

@@ -77,6 +77,16 @@ export default function App() {
     loadInitial();
   }, [loadInitial]);
 
+  // Silent reload after the server analysed new SNMP data (no loading screen)
+  const refreshPipeline = useCallback(async () => {
+    try {
+      const res = await fetch('/api/agents/pipeline');
+      if (res.ok) setPipeline((await res.json()) as FullPipelineResult);
+    } catch {
+      // the next SNMP analysis will try again
+    }
+  }, []);
+
   const handleRunFullPipeline = async () => {
     setIsBusy(true);
     setError(null);
@@ -623,6 +633,7 @@ export default function App() {
             onUploadCsv={handleUploadCsv}
             onUploadExcel={handleUploadExcel}
             importCount={excelImportCount}
+            onSnmpAnalysis={refreshPipeline}
             onIngestEquipmentLogs={handleIngestEquipmentLogs}
             onRetrain={handleRetrain}
           />

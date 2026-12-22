@@ -117,8 +117,8 @@ export interface NodeForecastSeries {
 export interface Agent1Result {
   source_name: string;
   detected_origin_label?: string;
-  ingestion_method?: 'csv_upload' | 'excel_upload' | 'equipment_logs' | 'startup';
-  detected_format: 'csv' | 'json' | 'syslog' | 'sample' | 'excel';
+  ingestion_method?: 'csv_upload' | 'excel_upload' | 'snmp_live' | 'equipment_logs' | 'startup';
+  detected_format: 'csv' | 'json' | 'syslog' | 'sample' | 'excel' | 'snmp';
   origin: 'measured_log' | 'sample_synthetic';
   total_rows_parsed: number;
   skipped_rows: number;
@@ -391,6 +391,66 @@ export interface KpiResponse {
   series: KpiSeriesSummary[];
   /** Raw samples, only when one node and one indicator are requested. */
   samples?: KpiSample[];
+}
+
+// ===========================================================================
+// SNMP collection (polling + trap receiver)
+// ===========================================================================
+
+/** Measurement fields that a vendor-specific OID can feed (value × scale + offset). */
+export type SnmpCustomField =
+  | 'rx_power_dbm'
+  | 'tx_power_dbm'
+  | 'snr_db'
+  | 'ber'
+  | 'temperature_c'
+  | 'frequency_ghz'
+  | 'bandwidth_mhz'
+  | 'latency_ms'
+  | 'packet_loss_pct'
+  | 'capacity_mbps';
+
+export interface SnmpTargetStatus {
+  host: string;
+  port: number;
+  version: '1' | '2c' | '3';
+  /** Configured node_id, else sysName, else the host. */
+  node_id: string;
+  sys_name: string | null;
+  sys_descr: string | null;
+  sys_object_id: string | null;
+  last_poll_at: string | null;
+  last_success_at: string | null;
+  last_error: string | null;
+  polls_ok: number;
+  polls_failed: number;
+  interfaces_counted: number;
+  /** Last values sent to the agents, by field (only those really read). */
+  last_values: Partial<Record<string, number>>;
+  custom_fields: SnmpCustomField[];
+}
+
+export interface SnmpStatusResponse {
+  /** A configuration file was found and is valid. */
+  configured: boolean;
+  config_path: string;
+  config_error: string | null;
+  running: boolean;
+  poll_interval_sec: number;
+  started_at: string | null;
+  polls_done: number;
+  measurements_collected: number;
+  analysis_runs: number;
+  last_analysis_at: string | null;
+  targets: SnmpTargetStatus[];
+  traps: {
+    enabled: boolean;
+    listening: boolean;
+    port: number;
+    received: number;
+    rejected: number;
+    last_error: string | null;
+  };
 }
 
 export interface EquipmentInventoryResponse {

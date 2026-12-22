@@ -19,8 +19,11 @@ import type {
   ExcelUploadResponse,
   FullPipelineResult,
   HealthResponse,
+  SnmpStatusResponse,
   TheoreticalParams,
 } from './shared/types.js';
+import { loadSnmpConfig } from './server/snmp/snmpConfig.js';
+import { SnmpCollector, applyClear, pushAlarm, type SnmpCycleResult } from './server/snmp/snmpCollector.js';
 import { CONFIG } from './server/config.js';
 import {
   generateSampleEquipmentLogs,
@@ -53,6 +56,7 @@ import {
 import {
   DETECTION_METHOD,
   detectEquipment,
+  nodeKey,
   observationsFromEntries,
   type NodeObservation,
 } from './server/agents/equipmentDetection.js';
@@ -102,11 +106,15 @@ let currentObservations: NodeObservation[] = observationsFromEntries(rawLogEntri
 let currentAlarms: AlarmEvent[] = [];
 let currentKpis: KpiSample[] = [];
 
-/** Replace the measurements; alarms, inventory and KPIs belong to the previous dataset unless given. */
+/**
+ * Replace the measurements; alarms, inventory and KPIs belong to the previous dataset unless given.
+ * Loading another source stops the SNMP collection, whose data would otherwise mix with it.
+ */
 function replaceDataset(
   entries: EquipmentLogEntry[],
-  extras?: { observations?: NodeObservation[]; alarms?: AlarmEvent[]; kpis?: KpiSample[] }
+  extras?: { observations?: NodeObservation[]; alarms?: AlarmEvent[]; kpis?: KpiSample[]; fromSnmp?: boolean }
 ): void {
+  if (!extras?.fromSnmp && snmpCollector?.running) stopSnmp();
   rawLogEntries = entries;
   currentObservations = extras?.observations ?? observationsFromEntries(entries);
   currentAlarms = extras?.alarms ?? [];
@@ -144,6 +152,134 @@ function getPipelineSnapshot(): FullPipelineResult {
     agent1: agent1State,
     agent2: agent2State,
     agent3: agent3State,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// SNMP collection (real time)
+// ---------------------------------------------------------------------------
+
+const PROJECT_ROOT = __dirname.endsWith('dist-server') ? path.resolve(__dirname, '..') : __dirname;
+// Holds communities and SNMPv3 keys: kept out of git (see config/snmp.example.json)
+const SNMP_CONFIG_PATH = process.env.SNMP_CONFIG?.trim()
+  ? path.resolve(process.env.SNMP_CONFIG.trim())
+  : path.join(PROJECT_ROOT, 'config', 'snmp.json');
+
+let snmpCollector: SnmpCollector | null = null;
+let snmpEntries: EquipmentLogEntry[] = [];
+const snmpObservations = new Map<string, NodeObservation>();
+let snmpAnalysisRuns = 0;
+let snmpLastAnalysisAt: number | null = null;
+
+function stopSnmp(): void {
+  snmpCollector?.stop();
+}
+
+function onSnmpCycle(result: SnmpCycleResult): void {
+  const collector = snmpCollector;
+  if (!collector) return;
+  if (result.entries.length) {
+    snmpEntries.push(...result.entries);
+    const max = collector.config.max_measurements;
+    if (snmpEntries.length > max) snmpEntries = snmpEntries.slice(-max);
+  }
+  for (const o of result.observations) snmpObservations.set(nodeKey(o.node_id), { ...o, measurement_rows: 0 });
+
+  const minGap = collector.config.analysis_min_interval_sec * 1000;
+  if (snmpEntries.length === 0) return;
+  if (snmpLastAnalysisAt !== null && Date.now() - snmpLastAnalysisAt < minGap) return;
+  runSnmpAnalysis(collector);
+}
+
+function runSnmpAnalysis(collector: SnmpCollector): void {
+  const counts = new Map<string, number>();
+  for (const e of snmpEntries) counts.set(nodeKey(e.node_id), (counts.get(nodeKey(e.node_id)) ?? 0) + 1);
+  const observations = Array.from(snmpObservations.entries(), ([k, o]) => ({ ...o, measurement_rows: counts.get(k) ?? 0 }));
+
+  // Trap alarms are kept: they belong to the same live source
+  replaceDataset([...snmpEntries], { fromSnmp: true, observations, alarms: currentAlarms, kpis: [] });
+  rawLogContentHint = '';
+  const cfg = collector.config;
+  const versions = Array.from(new Set(cfg.targets.map((t) => `v${t.version}`))).join('/');
+  agent1State = runLogTrainingAgent({
+    entries: rawLogEntries,
+    sourceName: `Collecte SNMP ${versions} — ${counts.size} équipement(s)`,
+    detectedOriginLabel:
+      `Interrogation SNMP toutes les ${cfg.poll_interval_sec} s` +
+      (cfg.traps.enabled ? ` · traps sur UDP ${cfg.traps.port}` : ''),
+    ingestionMethod: 'snmp_live',
+    detectedFormat: 'snmp',
+    skippedRows: 0,
+    warnings: [
+      'Mesures relevées par SNMP : débit (compteurs IF-MIB), CPU et température (MIB standard) ; niveaux radio uniquement pour les OID constructeur déclarés dans la configuration.',
+    ],
+    horizonMinutes: agent1State.horizon_minutes,
+    epochs: 28,
+  });
+  agent2State = runTheoreticalSimAgent(agent2State.active_params, agent1State);
+  agent3State = runAnomalyDetectionAgent(agent1State, agent2State, activeThresholds);
+  snmpAnalysisRuns++;
+  snmpLastAnalysisAt = Date.now();
+}
+
+function startSnmp(): { ok: true } | { ok: false; error: string } {
+  const { config, error } = loadSnmpConfig(SNMP_CONFIG_PATH);
+  if (!config) {
+    return {
+      ok: false,
+      error:
+        error ??
+        `Aucune configuration SNMP : créez ${SNMP_CONFIG_PATH} à partir de config/snmp.example.json (équipements, communautés, OID constructeur).`,
+    };
+  }
+  if (config.targets.length === 0 && !config.traps.enabled) {
+    return { ok: false, error: 'La configuration SNMP ne contient aucun équipement et le récepteur de traps est désactivé.' };
+  }
+  stopSnmp();
+  snmpEntries = [];
+  snmpObservations.clear();
+  snmpAnalysisRuns = 0;
+  snmpLastAnalysisAt = null;
+  // Alarms now come from the traps of this collection only
+  currentAlarms = [];
+  snmpCollector = new SnmpCollector(config, {
+    onCycle: onSnmpCycle,
+    onAlarm: (a) => pushAlarm(currentAlarms, a),
+    onClear: (c, at) => applyClear(currentAlarms, c, at),
+  });
+  snmpCollector.start();
+  return { ok: true };
+}
+
+function snmpStatus(): SnmpStatusResponse {
+  if (snmpCollector) {
+    return {
+      ...snmpCollector.status(SNMP_CONFIG_PATH),
+      analysis_runs: snmpAnalysisRuns,
+      last_analysis_at: snmpLastAnalysisAt ? new Date(snmpLastAnalysisAt).toISOString() : null,
+    };
+  }
+  const { config, error } = loadSnmpConfig(SNMP_CONFIG_PATH);
+  return {
+    configured: config !== null,
+    config_path: SNMP_CONFIG_PATH,
+    config_error: error,
+    running: false,
+    poll_interval_sec: config?.poll_interval_sec ?? 60,
+    started_at: null,
+    polls_done: 0,
+    measurements_collected: 0,
+    analysis_runs: 0,
+    last_analysis_at: null,
+    targets: [],
+    traps: {
+      enabled: config?.traps.enabled ?? false,
+      listening: false,
+      port: config?.traps.port ?? 162,
+      received: 0,
+      rejected: 0,
+      last_error: null,
+    },
   };
 }
 
@@ -399,6 +535,25 @@ async function startServer() {
       equipment: detectEquipment(currentObservations, currentAlarms),
     };
     res.json(payload);
+  });
+
+  // SNMP targets and credentials come only from the configuration file, never from the request
+  app.get('/api/snmp/status', (_req, res) => {
+    res.json(snmpStatus());
+  });
+
+  app.post('/api/snmp/start', (_req, res) => {
+    const r = startSnmp();
+    if (!r.ok) {
+      res.status(400).json({ error: r.error, status: snmpStatus() });
+      return;
+    }
+    res.json(snmpStatus());
+  });
+
+  app.post('/api/snmp/stop', (_req, res) => {
+    stopSnmp();
+    res.json(snmpStatus());
   });
 
   app.get('/api/kpis', (req, res) => {
@@ -904,6 +1059,10 @@ async function startServer() {
     console.log(
       `Telecom Predictive Simulation System running at http://${CONFIG.api.host}:${CONFIG.api.port}`
     );
+    if (process.env.SNMP_AUTOSTART === '1') {
+      const r = startSnmp();
+      console.log(r.ok ? `Collecte SNMP démarrée (${SNMP_CONFIG_PATH}).` : `Collecte SNMP non démarrée : ${r.error}`);
+    }
   });
 }
 

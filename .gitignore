@@ -9,6 +9,8 @@ dist-server/
 .env
 .env.*
 !.env.example
+# Configuration SNMP réelle (communautés, clés SNMPv3) : seul l'exemple est versionné
+config/snmp.json
 
 # Journaux
 *.log

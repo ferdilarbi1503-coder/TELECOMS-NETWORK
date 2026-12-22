@@ -14,6 +14,9 @@ import { stripBom, validateCsvClient } from '../utils/csvValidation';
 import { SPREADSHEET_ACCEPT, buildExcelInjectionFeedback, isExcelFile } from '../utils/excelUpload';
 import { ScientificLineChart } from './Charts';
 import { DetectionPanel } from './DetectionPanel';
+import { SnmpPanel } from './SnmpPanel';
+
+const noop = () => {};
 
 const FORMAT_LABELS: Record<Agent1Result['detected_format'], string> = {
   csv: 'CSV structuré',
@@ -21,11 +24,13 @@ const FORMAT_LABELS: Record<Agent1Result['detected_format'], string> = {
   syslog: 'Syslog / texte libre',
   sample: 'Jeu interne (non live)',
   excel: 'Classeur Excel',
+  snmp: 'SNMP (interrogation des équipements)',
 };
 
 const INGESTION_METHOD_LABELS: Record<NonNullable<Agent1Result['ingestion_method']>, string> = {
   csv_upload: 'Import fichier CSV',
   excel_upload: 'Import classeur Excel',
+  snmp_live: 'Collecte SNMP en temps réel',
   equipment_logs: 'Alarmes & logs d’équipements',
   startup: 'Chargement initial serveur',
 };
@@ -94,9 +99,12 @@ export function Agent1LogsView({
   onIngestEquipmentLogs,
   onRetrain,
   importCount = 0,
+  onSnmpAnalysis,
 }: {
   /** Incremented after each Excel import, also those that leave the measurements unchanged. */
   importCount?: number;
+  /** The server ran the agents on new SNMP data: the pipeline must be reloaded. */
+  onSnmpAnalysis?: () => void;
   onUploadExcel: (payload: {
     file: File;
     horizonMinutes: number;
@@ -136,6 +144,7 @@ export function Agent1LogsView({
   const [selectedCsv, setSelectedCsv] = useState<SelectedCsvMeta | null>(null);
   const [isDraggingCsv, setIsDraggingCsv] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<InjectionFeedback | null>(null);
+  const [snmpActivity, setSnmpActivity] = useState('');
 
   useEffect(() => {
     if (externalFeedback) {
@@ -473,7 +482,11 @@ export function Agent1LogsView({
         </div>
       </div>
 
-      <DetectionPanel refreshKey={`${agent1.source_name}|${agent1.training.trained_at}|${importCount}`} />
+      <SnmpPanel onAnalysis={onSnmpAnalysis ?? noop} onActivity={setSnmpActivity} />
+
+      <DetectionPanel
+        refreshKey={`${agent1.source_name}|${agent1.training.trained_at}|${importCount}|${snmpActivity}`}
+      />
 
       {/* Upload + Controls Split */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
