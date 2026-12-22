@@ -14,6 +14,7 @@ import {
 } from './components/Agent1LogsView';
 import { Agent2TheoreticalView } from './components/Agent2TheoreticalView';
 import { Agent3AnomaliesView } from './components/Agent3AnomaliesView';
+import { FailurePredictionView } from './components/FailurePredictionView';
 import { FinalReportModal } from './components/FinalReportModal';
 import { EquipmentLogsModal } from './components/EquipmentLogsModal';
 import { stripBom, validateCsvClient } from './utils/csvValidation';
@@ -24,13 +25,14 @@ import {
   postExcelUpload,
 } from './utils/excelUpload';
 
-type TabId = 'overview' | 'agent1' | 'agent2' | 'agent3';
+type TabId = 'overview' | 'agent1' | 'agent2' | 'agent3' | 'prediction';
 
 const NAV_ITEMS: { id: TabId; label: string }[] = [
   { id: 'overview', label: "Vue d'ensemble" },
   { id: 'agent1', label: 'Agent Logs & IA' },
   { id: 'agent2', label: 'Simulation Théorique' },
   { id: 'agent3', label: 'Détection & Alertes' },
+  { id: 'prediction', label: 'Prédiction de pannes' },
 ];
 
 function statusStyle(level: HealthLevel): { label: string; glyph: string; textClass: string } {
@@ -655,6 +657,12 @@ export default function App() {
             aiLoading={aiLoading}
             onGenerateAiBrief={handleGenerateAiBrief}
             onUpdateThresholds={handleUpdateThresholds}
+          />
+        )}
+
+        {pipeline && activeTab === 'prediction' && (
+          <FailurePredictionView
+            refreshKey={`${pipeline.agent1.source_name}|${pipeline.agent1.training.trained_at}|${excelImportCount}`}
           />
         )}
 

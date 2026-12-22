@@ -42,6 +42,7 @@ Le port est fixé à 3000 dans [server/config.ts](server/config.ts).
 | 1. Journaux et prévision | [server/agents/logTrainingAgent.ts](server/agents/logTrainingAgent.ts) | Lit CSV, JSON ou Syslog, convertit les unités, mesure la qualité des données, entraîne une régression autorégressive du débit et calcule un score de risque par passage de messages. |
 | 2. Simulation théorique | [server/agents/theoreticalSimAgent.ts](server/agents/theoreticalSimAgent.ts) | Bilan de liaison : affaiblissement en espace libre, pluie (ITU-R P.838), gaz (ITU-R P.676), Shannon-Hartley, taux d'erreur M-QAM, file M/M/1, Erlang-B. |
 | 3. Détection d'anomalies | [server/agents/anomalyDetectionAgent.ts](server/agents/anomalyDetectionAgent.ts) | Compare mesuré, prédit et théorique selon des seuils réglables, puis propose des actions préventives. |
+| Prédiction de pannes | [server/agents/failurePredictionAgent.ts](server/agents/failurePredictionAgent.ts) | Apprend sur l'historique des alarmes la probabilité d'une alarme majeure dans les prochaines heures, pour chaque équipement (voir plus bas). |
 | Synthèse IA (option) | [server/agents/geminiAgent.ts](server/agents/geminiAgent.ts) | Rapport rédigé par Gemini à partir des résultats des trois agents. |
 
 Les types partagés entre serveur et interface sont dans [shared/types.ts](shared/types.ts).
@@ -109,6 +110,41 @@ Mesures possibles : `rx_power_dbm`, `tx_power_dbm`, `snr_db`, `ber`, `temperatur
 - `coldStart` devient une alarme majeure (redémarrage), `warmStart` et `authenticationFailure` des avertissements ;
 - les traps constructeur sont enregistrés avec leur OID et le constructeur, déduit du numéro d'entreprise IANA. Leur sévérité reste « avertissement », car elle n'est pas déterminable sans la MIB du constructeur.
 
+### Prédiction de pannes
+
+L'onglet « Prédiction de pannes » estime, pour chaque équipement, la probabilité d'une **panne dans les H prochaines heures**. Une panne est définie comme au moins une alarme de sévérité majeure ou critique. L'horizon H se règle de 3 à 48 h, avec 24 h par défaut. Le modèle apprend à partir des alarmes importées (Excel, CSV) ou reçues par traps SNMP.
+
+**Méthode.**
+1. **Fenêtres d'observation.** L'historique est découpé en fenêtres d'une heure par équipement. Pour chaque fenêtre, 11 variables décrivent uniquement les alarmes déjà apparues, jamais les suivantes :
+   - nombre d'alarmes majeures et mineures sur 1 h, 6 h et 24 h ;
+   - hausse des alarmes mineures ;
+   - alarmes à impact service ;
+   - codes d'alarme différents ;
+   - alarmes actives ;
+   - heures depuis la dernière alarme majeure.
+2. **Modèle.** Une régression logistique régularisée relie ces variables à l'apparition d'une panne. Elle est écrite sans bibliothèque et ses poids sont affichés : on voit ce que le modèle a appris et ce qui fait monter le risque de chaque équipement.
+3. **Validation dans le temps.** Le modèle est entraîné sur les 70 % les plus anciens de l'historique et testé sur les 30 % suivants. Les fenêtres d'entraînement dont l'horizon déborde sur la période de test sont retirées.
+4. **Comparaison.** La précision, le rappel, le F1 et l'AUC sont comparés à une règle naïve : « une alarme majeure récente annonce la suivante ».
+5. **Modèle final.** Il est réentraîné sur tout l'historique pour calculer le risque actuel.
+6. **Précautions.** Les valeurs d'entrée sont bornées à la plage vue à l'entraînement, ce qui évite les extrapolations.
+
+**Garde-fous.**
+- **Moins de 5 pannes dans l'historique :** aucune probabilité n'est affichée.
+- **Moins de 5 pannes dans la période de test :** les scores sont marqués indicatifs.
+- **Moins de 5 équipements touchés par une panne :** un avertissement l'indique.
+- **Équipement sans aucune alarme reçue :** il est signalé comme tel.
+- **Moment du calcul :** pour des données importées, le risque est calculé au moment de la dernière alarme de l'historique ; pendant la collecte SNMP, à l'heure actuelle.
+
+**Résultat sur le jeu Zenodo (5GC), horizon 24 h.**
+- **Entraînement :** du 10 au 13 août. **Test :** du 14 au 16 août, avec 19 pannes.
+- **Modèle :** F1 0,54, AUC 0,69 (précision 53 %, rappel 55 %).
+- **Règle naïve :** F1 0,17.
+- **Horizons courts :** à 3 h et 6 h, la règle naïve fait mieux que le modèle (F1 0,29 contre 0,25 et 0,22).
+
+Avec 7 jours d'alarmes, 7 équipements et 4 équipements seulement en panne, ces chiffres montrent que la méthode fonctionne. Ils ne prouvent pas que le modèle se généralise : il faut un historique de plusieurs mois pour conclure.
+
+Le modèle ne voit que les alarmes, ni les mesures radio ni les KPI. Une panne qui survient sans alarme précurseur ne peut pas être anticipée.
+
 ## Limites connues
 
 - **Score de risque « GNN »** ([server/gnnModel.ts](server/gnnModel.ts)) : il apprend sur des pseudo-étiquettes heuristiques (seuils SNR, BER, température, Rx, charge), pas sur un historique de pannes réelles. Il reproduit donc ces seuils plus qu'il ne les prédit.
@@ -125,6 +161,7 @@ Mesures possibles : `rx_power_dbm`, `tx_power_dbm`, `snr_db`, `ber`, `temperatur
 | POST | `/api/agents/upload-excel` | Import d'un classeur Excel (`fileName`, `contentBase64`, `horizonMinutes`, `epochs`) |
 | GET | `/api/equipment` | Équipements détectés, avec les indices et le niveau de confiance |
 | GET | `/api/alarms` | Alarmes importées (`node_id`, `active=1`, `limit`) |
+| GET | `/api/prediction` | Risque de panne par équipement, évaluation et poids du modèle (`horizon_h`, 1 à 72, défaut 24) |
 | GET | `/api/snmp/status` | État de la collecte SNMP (équipements, dernières valeurs, traps), sans aucun secret |
 | POST | `/api/snmp/start` | Démarre la collecte SNMP selon `config/snmp.json` |
 | POST | `/api/snmp/stop` | Arrête la collecte SNMP et le récepteur de traps |

@@ -394,6 +394,105 @@ export interface KpiResponse {
 }
 
 // ===========================================================================
+// Failure prediction learned from the alarm history
+// ===========================================================================
+
+export type FailureFeatureId =
+  | 'major_1h'
+  | 'major_6h'
+  | 'major_24h'
+  | 'minor_1h'
+  | 'minor_6h'
+  | 'minor_24h'
+  | 'minor_trend_6h'
+  | 'service_affecting_6h'
+  | 'distinct_codes_24h'
+  | 'active_alarms'
+  | 'hours_since_major';
+
+export interface FailureClassMetrics {
+  samples: number;
+  positives: number;
+  /** Null when nothing was predicted positive (precision undefined). */
+  precision: number | null;
+  recall: number | null;
+  f1: number | null;
+  /** Area under the ROC curve; null when the set has only one class or no score. */
+  auc: number | null;
+}
+
+export interface FailurePeriod {
+  from: string;
+  to: string;
+  /** Equipment × time-step windows. */
+  samples: number;
+  /** Windows followed by a failure within the horizon. */
+  positives: number;
+  /** Distinct major/critical alarms behind those positive windows. */
+  failures: number;
+}
+
+export interface FailureEvaluation {
+  train: FailurePeriod;
+  test: FailurePeriod;
+  model: FailureClassMetrics;
+  baseline: FailureClassMetrics;
+  baseline_label: string;
+  /** False when the test period has too few failures to trust the figures. */
+  reliable: boolean;
+}
+
+export interface FailureFactor {
+  feature: FailureFeatureId;
+  label: string;
+  /** Raw value at the time of prediction (count, or hours for hours_since_major). */
+  value: number;
+  /** Weight × standardized value: what this factor adds to the log-odds. */
+  contribution: number;
+}
+
+export interface FailureRiskNode {
+  node_id: string;
+  /** Probability of a major/critical alarm within the horizon; null when the model is not trained. */
+  probability: number | null;
+  level: 'élevé' | 'moyen' | 'faible' | null;
+  factors: FailureFactor[];
+  /** Alarms received from this equipment over the whole history (0: the model has no clue about it). */
+  alarm_count: number;
+  alarms_24h: number;
+  active_alarms: number;
+  last_major_at: string | null;
+}
+
+export interface FailurePredictionResponse {
+  status: 'trained' | 'insufficient_data' | 'no_alarms';
+  message: string | null;
+  method: string;
+  failure_definition: string;
+  horizon_h: number;
+  step_min: number;
+  /** Time the risks are computed for. */
+  predicted_at: string;
+  predicted_at_source: 'dernière alarme importée' | 'horloge (collecte SNMP en cours)';
+  data: {
+    alarms: number;
+    nodes: number;
+    first_at: string | null;
+    last_at: string | null;
+    snapshots: number;
+    positives: number;
+    failures: number;
+  };
+  evaluation: FailureEvaluation | null;
+  /** Decision threshold on the probability, chosen on the training data (best F1). */
+  threshold: number | null;
+  /** Weights of the final model on standardized features, largest effect first. */
+  coefficients: { feature: FailureFeatureId; label: string; weight: number }[];
+  notes: string[];
+  nodes: FailureRiskNode[];
+}
+
+// ===========================================================================
 // SNMP collection (polling + trap receiver)
 // ===========================================================================
 

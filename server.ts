@@ -17,6 +17,7 @@ import type {
   KpiSeriesSummary,
   EquipmentLogEntry,
   ExcelUploadResponse,
+  FailurePredictionResponse,
   FullPipelineResult,
   HealthResponse,
   SnmpStatusResponse,
@@ -47,6 +48,7 @@ import {
   runAnomalyDetectionAgent,
 } from './server/agents/anomalyDetectionAgent.js';
 import { generateGeminiBrief, isGeminiConfigured } from './server/agents/geminiAgent.js';
+import { runFailurePrediction } from './server/agents/failurePredictionAgent.js';
 import {
   ExcelImportError,
   MAX_EXCEL_BYTES,
@@ -599,6 +601,35 @@ async function startServer() {
         : {}),
     };
     res.json(payload);
+  });
+
+  // Imported data does not change between requests: reuse the last model for it
+  let predictionCache: { key: string; result: FailurePredictionResponse } | null = null;
+
+  app.get('/api/prediction', (req, res) => {
+    const horizonRaw = Number(req.query.horizon_h);
+    const horizon = Number.isFinite(horizonRaw) ? Math.min(72, Math.max(1, Math.round(horizonRaw))) : 24;
+    const live = Boolean(snmpCollector?.running);
+    const last = currentAlarms[currentAlarms.length - 1];
+    const key = [
+      horizon,
+      agent1State.source_name,
+      currentAlarms.length,
+      currentAlarms.filter((a) => a.active).length,
+      last?.id ?? '',
+      currentObservations.length,
+    ].join('|');
+    if (!live && predictionCache?.key === key) {
+      res.json(predictionCache.result);
+      return;
+    }
+    const result = runFailurePrediction(currentAlarms, {
+      horizonHours: horizon,
+      knownNodes: currentObservations.map((o) => o.node_id),
+      now: live ? new Date() : undefined,
+    });
+    if (!live) predictionCache = { key, result };
+    res.json(result);
   });
 
   app.get('/api/alarms', (req, res) => {
