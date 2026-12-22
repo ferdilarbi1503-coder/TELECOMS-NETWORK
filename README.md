@@ -52,10 +52,34 @@ Ce jeu ne contient que la puissance émise et reçue, la fréquence et la distan
 
 Colonnes reconnues à l'import (avec alias français et anglais) : `timestamp`, `node_id`, `tech_type`, `throughput_mbps`, `capacity_mbps`, `tx_power_dbm`, `rx_power_dbm`, `snr_db`, `ber`, `latency_ms`, `packet_loss_pct`, `jitter_ms`, `temperature_c`, `cpu_usage`, `distance_km`, `frequency_ghz`.
 
+### Import Excel
+
+Le bouton « Importer CSV / Excel » accepte aussi les classeurs `.xlsx`, `.xlsm`, `.xls` et `.ods` (5 Mo maximum). Chaque onglet est classé d'après ses en-têtes de colonnes :
+
+- **mesures** : au moins une colonne de mesure (RSL, TSL, SNR, débit…). Ces lignes alimentent les trois agents ;
+- **alarmes** : une colonne de sévérité et une colonne de code ou de description. Les sévérités françaises et anglaises sont normalisées, les doublons sont fusionnés, et les alarmes du type LOS, LOF ou lien coupé sont marquées « coupure de service probable » ;
+- **inventaire** : constructeur, modèle, type d'élément (SMF, AMF…), sysDescr, sysObjectID ou adresse IP ;
+- **format long** : une ligne par équipement, indicateur et date (colonnes nom d'indicateur + valeur). Les indicateurs qui sont des mesures radio ou transport (RSL, SNR, BER, débit…) sont regroupés en lignes de mesures pour les agents. Les autres, par exemple des compteurs de sessions, sont conservés comme **KPI bruts** (`GET /api/kpis`), sans conversion ni valeur inventée ;
+- les autres onglets sont ignorés, avec la raison.
+
+La ligne d'en-tête est cherchée dans les 10 premières lignes, donc un titre au-dessus du tableau ne gêne pas. Les dates Excel n'ont pas de fuseau horaire : elles sont lues comme des heures UTC. Les horodatages Unix (10 ou 13 chiffres) sont déjà en UTC.
+
+Les en-têtes chinois des exports d'opérateurs (网元名称, 告警级别, 告警标题, 指标名称…) sont reconnus. Les niveaux 一级 à 四级 sont convertis en critique, majeure, mineure et avertissement, et les valeurs du type `{name=二级告警, id=2}` sont décodées. Un classeur sans mesures (alarmes, inventaire ou KPI) complète les données déjà chargées. On peut donc importer l'un après l'autre les fichiers d'un même export.
+
+#### Jeu d'exemple : défauts d'un cœur de réseau 5G
+
+[data/zenodo_7003755_5gc_fault/](data/zenodo_7003755_5gc_fault/) contient 3 classeurs réels : 1 000 alarmes, l'inventaire de 10 éléments de réseau et 1 020 valeurs de KPI. Ils proviennent de fonctions SMF, AMF et PCF Huawei d'un cœur de réseau 5G, en août 2022. Source : konghuaming, « data of 5GC network fault », Zenodo, [10.5281/zenodo.7003755](https://doi.org/10.5281/zenodo.7003755), licence CC BY 4.0. Fichiers non modifiés.
+
+Ce jeu ne contient **pas** de liaison radio ni de mesure RSL, SNR ou BER. Il sert à l'import des alarmes, à la détection des équipements et aux KPI, pas aux agents radio. Ses heures d'alarme sont en heure de Chine (UTC+8) et sont lues comme UTC, alors que ses KPI sont horodatés en UTC. Il y a donc 8 h de décalage entre les deux.
+
+### Détection automatique des équipements
+
+Pour chaque équipement, le serveur déduit le constructeur, le modèle et la technologie, puis affiche les indices utilisés et un niveau de confiance. Les indices sont le numéro d'entreprise IANA du sysObjectID, les signatures constructeur (Huawei, Ericsson, Nokia, Ceragon, SIAE, ZTE, Aviat, Cisco, Juniper…, y compris leurs noms chinois 华为, 中兴…), la fréquence et le nom de l'équipement. Les fonctions de cœur de réseau (SMF, AMF, PCF, MME…) sont reconnues comme telles, et aucune technologie radio ne leur est attribuée. Cette détection fonctionne par **règles déterministes** et n'est pas un modèle d'apprentissage. Quand la technologie manque dans les mesures, celle qui a été détectée la complète, sauf si elle ne repose que sur le nom.
+
 ## Limites connues
 
-- **Score de risque « GNN »** ([server/gnnModel.ts](server/gnnModel.ts)) : il apprend sur des pseudo-étiquettes heuristiques (seuils SNR, BER, température, charge), pas sur un historique de pannes réelles. Ses entrées ne sont pas normalisées.
-- **Données simulées** : `/api/live-tick` tire des valeurs aléatoires sur une topologie synthétique ; `/predict/traffic` renvoie une courbe sinusoïdale bruitée, sans modèle de prévision, avec une marge fixe de ±10 % en guise d'intervalle de confiance. Aucun des deux ne produit de mesures réelles. Les deux le signalent dans leur réponse (`"data_origin": "simulated"` et un champ `notice`) et dans l'en-tête `X-Data-Origin: simulated`. Les valeurs de `/api/live-tick` ne sont renvoyées que dans sa propre réponse : elles ne modifient pas l'état lu par `/nodes`, `/recommend` ou `/api/simulation/latest`.
+- **Score de risque « GNN »** ([server/gnnModel.ts](server/gnnModel.ts)) : il apprend sur des pseudo-étiquettes heuristiques (seuils SNR, BER, température, Rx, charge), pas sur un historique de pannes réelles. Il reproduit donc ces seuils plus qu'il ne les prédit.
+- **Jeu synthétique intégré** : `useSample` charge des journaux générés par programme (`server/agents/sampleLogs.ts`), pas des mesures réelles.
 - **Pas d'authentification** : CORS est ouvert et le serveur écoute sur `0.0.0.0`. L'état est global : tout client peut remplacer le jeu de données ou les seuils pour tous les autres. À n'utiliser que sur un réseau de confiance.
 
 ## Principaux endpoints
@@ -65,6 +89,10 @@ Colonnes reconnues à l'import (avec alias français et anglais) : `timestamp`, 
 | GET | `/api/agents/pipeline` | État courant des trois agents |
 | POST | `/api/agents/run-pipeline` | Relance le pipeline (`useSample`, `useEuropeanFh`, `horizonMinutes`, `epochs`, `theoreticalParams`) |
 | POST | `/api/agents/upload-logs` | Import d'un fichier de journaux (`content`, `fileName`, `mode`) |
+| POST | `/api/agents/upload-excel` | Import d'un classeur Excel (`fileName`, `contentBase64`, `horizonMinutes`, `epochs`) |
+| GET | `/api/equipment` | Équipements détectés, avec les indices et le niveau de confiance |
+| GET | `/api/alarms` | Alarmes importées (`node_id`, `active=1`, `limit`) |
+| GET | `/api/kpis` | KPI bruts importés, résumés par série (`node_id`, `name` ; les deux ensemble renvoient les valeurs) |
 | POST | `/api/agents/theoretical` | Modifie les paramètres de la simulation théorique |
 | GET/POST | `/api/agents/thresholds` | Lit ou modifie les seuils de détection |
 | GET | `/api/equipment-logs/stream` | Flux SSE des journaux d'équipements |
@@ -75,4 +103,7 @@ Colonnes reconnues à l'import (avec alias français et anglais) : `timestamp`, 
 
 Copyright (c) 2026 FERDI larbi. Tous droits réservés : le code est visible publiquement, mais aucune licence libre n'est accordée. Voir [LICENSE](LICENSE).
 
-Le fichier `data/openrainer_lepida_fh_real.csv` n'est pas concerné : il reste sous licence CC BY 4.0 (Lepida S.c.p.A., OpenRainER-CML).
+Les jeux de données tiers ne sont pas concernés et restent sous licence CC BY 4.0 :
+
+- `data/openrainer_lepida_fh_real.csv` (Lepida S.c.p.A., OpenRainER-CML) ;
+- `data/zenodo_7003755_5gc_fault/` (konghuaming, Zenodo 7003755).

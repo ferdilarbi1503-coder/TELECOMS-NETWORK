@@ -176,20 +176,62 @@ function normalizeModulation(raw: unknown): ModulationOrder | undefined {
   return undefined;
 }
 
-function pickField(obj: Record<string, unknown>, aliases: string[]): unknown {
+/** Column-name normalisation shared by every importer (BOM, accents, case, punctuation). */
+export function normalizeColumnKey(key: string): string {
+  return key
+    .replace(/^\uFEFF/, '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    // CJK ideographs are kept: operator exports (e.g. China Mobile, Huawei U2000/NCE) use Chinese headers
+    .replace(/[^a-z0-9\u3400-\u4dbf\u4e00-\u9fff]/g, '');
+}
+
+export function pickField(obj: Record<string, unknown>, aliases: readonly string[]): unknown {
   for (const key of Object.keys(obj)) {
-    const k = key
-      .replace(/^\uFEFF/, '')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, '');
+    const k = normalizeColumnKey(key);
     for (const a of aliases) {
       if (k === a) return obj[key];
     }
   }
   return undefined;
 }
+
+/** Aliases (already normalised) recognised for each measurement column. */
+export const MEASUREMENT_ALIASES = {
+  node_id: [
+    'nodeid', 'node', 'equipmentid', 'equipment', 'equipementid', 'equipement', 'noeud',
+    'host', 'hostname', 'site', 'link', 'linkid', 'liaison', 'ne', 'nename', 'neid',
+    'networkelement', 'elementreseau', 'device', 'devicename',
+    // Chinese: NE name, device name, NE
+    '网元名称', '设备名称', '网元', '网元名',
+  ],
+  timestamp: [
+    'timestamp', 'time', 'date', 'datetime', 'ts', 'horodatage', 'dateheure', 'heure',
+    // Chinese: timestamp, time, collection time, start time
+    '时间戳', '时间', '采集时间', '开始时间', '统计时间',
+  ],
+  tech_type: ['techtype', 'tech', 'technology', 'technologie', 'type'],
+  throughput_mbps: ['throughputmbps', 'throughput', 'trafficmbps', 'traffic', 'debit', 'bitrate', 'ratembps'],
+  tx_rate_mbps: ['txratembps', 'txrate', 'txmbps', 'debittransmis'],
+  rx_rate_mbps: ['rxratembps', 'rxrate', 'rxmbps', 'debitrecu'],
+  capacity_mbps: ['capacitymbps', 'capacity', 'maxcapacity', 'capacite'],
+  tx_power_dbm: ['txpowerdbm', 'txpower', 'txdbm', 'ptx', 'eirp', 'tx', 'puissanceemise', 'txlevel'],
+  rx_power_dbm: ['rxpowerdbm', 'rxpower', 'rxdbm', 'rsldbm', 'rsl', 'prx', 'rsrp', 'rx', 'puissancerecue', 'rxlevel'],
+  snr_db: ['snrdb', 'snr', 'sinrdb', 'sinr', 'osnr', 'cnr'],
+  ber: ['ber', 'biterrorrate', 'tauxerreur', 'prefecber', 'tebe'],
+  packet_loss_pct: ['packetlosspct', 'packetloss', 'plr', 'pertepaquets'],
+  latency_ms: ['latencyms', 'latency', 'latence', 'rtt', 'delay'],
+  jitter_ms: ['jitterms', 'jitter', 'gigue'],
+  temperature_c: ['temperaturec', 'temperature', 'temp'],
+  cpu_usage: ['cpuusage', 'cpu', 'cpuload'],
+  distance_km: ['distancekm', 'distance', 'dist', 'longueur'],
+  frequency_ghz: ['frequencyghz', 'frequency', 'freq', 'freqghz', 'frequence'],
+  bandwidth_mhz: ['bandwidthmhz', 'bandwidth', 'bw', 'bande', 'channelwidth'],
+  modulation: ['modulation', 'mod', 'qam', 'acm'],
+} as const satisfies Record<string, readonly string[]>;
+
+const A: Record<keyof typeof MEASUREMENT_ALIASES, readonly string[]> = MEASUREMENT_ALIASES;
 
 function defaultNominalForTech(tech: TechPresetId) {
   if (tech === 'fiber_dwdm') return { tx: 3, rx: -11, cap: 1000 };
@@ -198,21 +240,8 @@ function defaultNominalForTech(tech: TechPresetId) {
   return { tx: 24, rx: -41, cap: 420 };
 }
 
-function mapRawObjectToEntry(obj: Record<string, unknown>, idx: number): EquipmentLogEntry | null {
-  const nodeRaw = pickField(obj, [
-    'nodeid',
-    'node',
-    'equipmentid',
-    'equipment',
-    'equipementid',
-    'equipement',
-    'noeud',
-    'host',
-    'site',
-    'link',
-    'linkid',
-    'liaison',
-  ]);
+export function mapRawObjectToEntry(obj: Record<string, unknown>, idx: number): EquipmentLogEntry | null {
+  const nodeRaw = pickField(obj, A.node_id);
   const nodeId = String(nodeRaw ?? '').trim();
   if (!nodeId) return null;
 
@@ -220,10 +249,12 @@ function mapRawObjectToEntry(obj: Record<string, unknown>, idx: number): Equipme
   const outlierFlags: string[] = [];
   const unitConversions: string[] = [];
 
-  const tsRaw = pickField(obj, ['timestamp', 'time', 'date', 'datetime', 'ts']);
+  const tsRaw = pickField(obj, A.timestamp);
   let timestampEstimated = false;
   let ts: string;
-  if (typeof tsRaw === 'string' && tsRaw.trim() && !Number.isNaN(Date.parse(tsRaw))) {
+  if (tsRaw instanceof Date && !Number.isNaN(tsRaw.getTime())) {
+    ts = tsRaw.toISOString();
+  } else if (typeof tsRaw === 'string' && tsRaw.trim() && !Number.isNaN(Date.parse(tsRaw))) {
     ts = new Date(tsRaw).toISOString();
   } else {
     ts = new Date(Date.now() - Math.max(0, 50 - idx) * 60_000).toISOString();
@@ -231,7 +262,7 @@ function mapRawObjectToEntry(obj: Record<string, unknown>, idx: number): Equipme
     missingFields.push('timestamp');
   }
 
-  const techExplicit = normalizeTech(pickField(obj, ['techtype', 'tech', 'technology', 'type']));
+  const techExplicit = normalizeTech(pickField(obj, A.tech_type));
   const tech = techExplicit ?? inferTechFromNodeId(nodeId);
   if (!techExplicit) missingFields.push('tech_type');
   const defaults = defaultNominalForTech(tech);
@@ -245,18 +276,9 @@ function mapRawObjectToEntry(obj: Record<string, unknown>, idx: number): Equipme
     return res.value;
   };
 
-  const thrParsed = parseValueWithUnit(
-    pickField(obj, ['throughputmbps', 'throughput', 'trafficmbps', 'traffic', 'debit', 'bitrate', 'ratembps']),
-    'rate_mbps'
-  );
-  const txRateParsed = parseValueWithUnit(
-    pickField(obj, ['txratembps', 'txrate', 'txmbps', 'debittransmis']),
-    'rate_mbps'
-  );
-  const rxRateParsed = parseValueWithUnit(
-    pickField(obj, ['rxratembps', 'rxrate', 'rxmbps', 'debitrecu']),
-    'rate_mbps'
-  );
+  const thrParsed = parseValueWithUnit(pickField(obj, A.throughput_mbps), 'rate_mbps');
+  const txRateParsed = parseValueWithUnit(pickField(obj, A.tx_rate_mbps), 'rate_mbps');
+  const rxRateParsed = parseValueWithUnit(pickField(obj, A.rx_rate_mbps), 'rate_mbps');
 
   const thrRaw = thrParsed ? thrParsed.value : null;
   if (thrParsed?.converted) unitConversions.push(`throughput_mbps: ${thrParsed.converted}`);
@@ -282,49 +304,18 @@ function mapRawObjectToEntry(obj: Record<string, unknown>, idx: number): Equipme
   const txRate = clip(txRateRaw ?? finalThroughput * 1.01, 0, 100_000);
   const rxRate = clip(rxRateRaw ?? finalThroughput, 0, 100_000);
 
-  const capParsed = parseValueWithUnit(
-    pickField(obj, ['capacitymbps', 'capacity', 'maxcapacity', 'capacite']),
-    'rate_mbps'
-  );
-  const capVal = track('capacity_mbps', capParsed);
+  const capVal = track('capacity_mbps', parseValueWithUnit(pickField(obj, A.capacity_mbps), 'rate_mbps'));
   const capacity = Math.max(finalThroughput, capVal !== null && capVal > 0 ? capVal : defaults.cap);
 
-  const txPwrVal = track(
-    'tx_power_dbm',
-    parseValueWithUnit(pickField(obj, ['txpowerdbm', 'txpower', 'txdbm', 'ptx', 'eirp']), 'power_dbm')
-  );
-  const rxPwrVal = track(
-    'rx_power_dbm',
-    parseValueWithUnit(pickField(obj, ['rxpowerdbm', 'rxpower', 'rxdbm', 'rsldbm', 'rsl', 'prx', 'rsrp']), 'power_dbm')
-  );
-  const snrVal = track(
-    'snr_db',
-    parseValueWithUnit(pickField(obj, ['snrdb', 'snr', 'sinrdb', 'sinr', 'osnr']), 'plain')
-  );
-  const berVal = track(
-    'ber',
-    parseValueWithUnit(pickField(obj, ['ber', 'biterrorrate', 'tauxerreur']), 'plain')
-  );
-  const pktLossVal = track(
-    'packet_loss_pct',
-    parseValueWithUnit(pickField(obj, ['packetlosspct', 'packetloss', 'plr', 'pertepaquets']), 'plain')
-  );
-  const latVal = track(
-    'latency_ms',
-    parseValueWithUnit(pickField(obj, ['latencyms', 'latency', 'latence', 'rtt']), 'time_ms')
-  );
-  const jitterVal = track(
-    'jitter_ms',
-    parseValueWithUnit(pickField(obj, ['jitterms', 'jitter', 'gigue']), 'time_ms')
-  );
-  const tempVal = track(
-    'temperature_c',
-    parseValueWithUnit(pickField(obj, ['temperaturec', 'temperature', 'temp']), 'plain')
-  );
-  const cpuVal = track(
-    'cpu_usage',
-    parseValueWithUnit(pickField(obj, ['cpuusage', 'cpu']), 'plain')
-  );
+  const txPwrVal = track('tx_power_dbm', parseValueWithUnit(pickField(obj, A.tx_power_dbm), 'power_dbm'));
+  const rxPwrVal = track('rx_power_dbm', parseValueWithUnit(pickField(obj, A.rx_power_dbm), 'power_dbm'));
+  const snrVal = track('snr_db', parseValueWithUnit(pickField(obj, A.snr_db), 'plain'));
+  const berVal = track('ber', parseValueWithUnit(pickField(obj, A.ber), 'plain'));
+  const pktLossVal = track('packet_loss_pct', parseValueWithUnit(pickField(obj, A.packet_loss_pct), 'plain'));
+  const latVal = track('latency_ms', parseValueWithUnit(pickField(obj, A.latency_ms), 'time_ms'));
+  const jitterVal = track('jitter_ms', parseValueWithUnit(pickField(obj, A.jitter_ms), 'time_ms'));
+  const tempVal = track('temperature_c', parseValueWithUnit(pickField(obj, A.temperature_c), 'plain'));
+  const cpuVal = track('cpu_usage', parseValueWithUnit(pickField(obj, A.cpu_usage), 'plain'));
 
   // Physical range checks recorded BEFORE clipping
   if (txPwrVal !== null && (txPwrVal < -30 || txPwrVal > 65)) {
@@ -357,13 +348,13 @@ function mapRawObjectToEntry(obj: Record<string, unknown>, idx: number): Equipme
     outlierFlags.push(`cpu_usage hors plage (${cpuVal})`);
   }
 
-  const distParsed = parseValueWithUnit(pickField(obj, ['distancekm', 'distance', 'dist']), 'dist_km');
+  const distParsed = parseValueWithUnit(pickField(obj, A.distance_km), 'dist_km');
   if (distParsed?.converted) unitConversions.push(`distance_km: ${distParsed.converted}`);
-  const freqParsed = parseValueWithUnit(pickField(obj, ['frequencyghz', 'frequency', 'freq', 'freqghz']), 'freq_ghz');
+  const freqParsed = parseValueWithUnit(pickField(obj, A.frequency_ghz), 'freq_ghz');
   if (freqParsed?.converted) unitConversions.push(`frequency_ghz: ${freqParsed.converted}`);
-  const bwParsed = parseValueWithUnit(pickField(obj, ['bandwidthmhz', 'bandwidth', 'bw', 'bande']), 'bw_mhz');
+  const bwParsed = parseValueWithUnit(pickField(obj, A.bandwidth_mhz), 'bw_mhz');
   if (bwParsed?.converted) unitConversions.push(`bandwidth_mhz: ${bwParsed.converted}`);
-  const modRaw = pickField(obj, ['modulation', 'mod', 'qam']);
+  const modRaw = pickField(obj, A.modulation);
 
   const txPower = clip(txPwrVal ?? defaults.tx, -30, 65);
   const rxPower = clip(rxPwrVal ?? defaults.rx, -130, 20);
@@ -476,7 +467,7 @@ function parseSyslogLine(line: string, idx: number): EquipmentLogEntry | null {
 export function detectLogOrigin(
   content: string,
   fileName: string,
-  format: 'csv' | 'json' | 'syslog' | 'sample',
+  format: 'csv' | 'json' | 'syslog' | 'sample' | 'excel',
   entries: EquipmentLogEntry[]
 ): { sourceName: string; originLabel: string } {
   const safeName = fileName.replace(/[^\w.\-() ]+/g, '_').slice(0, 100);
@@ -514,7 +505,8 @@ export function detectLogOrigin(
     };
   }
   if (hasAlarmKeywords) {
-    const kind = format === 'json' ? 'JSON' : format === 'csv' ? 'CSV' : 'Syslog';
+    const kind =
+      format === 'json' ? 'JSON' : format === 'csv' ? 'CSV' : format === 'excel' ? 'Excel' : 'Syslog';
     return {
       sourceName: safeName,
       originLabel: `Alarmes et logs d’équipements (${kind})${techSuffix}`,
@@ -530,6 +522,12 @@ export function detectLogOrigin(
     return {
       sourceName: safeName,
       originLabel: `Logs équipements JSON${techSuffix}`,
+    };
+  }
+  if (format === 'excel') {
+    return {
+      sourceName: safeName,
+      originLabel: `Classeur Excel équipements${techSuffix}`,
     };
   }
   if (format === 'sample') {
@@ -1089,8 +1087,8 @@ export function runLogTrainingAgent(options: {
   entries?: EquipmentLogEntry[];
   sourceName?: string;
   detectedOriginLabel?: string;
-  ingestionMethod?: 'csv_upload' | 'equipment_logs' | 'startup';
-  detectedFormat?: 'csv' | 'json' | 'syslog' | 'sample';
+  ingestionMethod?: 'csv_upload' | 'excel_upload' | 'equipment_logs' | 'startup';
+  detectedFormat?: 'csv' | 'json' | 'syslog' | 'sample' | 'excel';
   skippedRows?: number;
   warnings?: string[];
   horizonMinutes?: number;

@@ -1,14 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, FileText, RefreshCw, ScrollText, Upload } from 'lucide-react';
 import type {
   AnomalyThresholds,
-  FailureSimResponse,
   FullPipelineResult,
   GeminiAgentBrief,
   HealthLevel,
   TheoreticalParams,
-  TopologyResponse,
-  TrafficSimResponse,
 } from '../shared/types';
 import {
   Agent1LogsView,
@@ -17,19 +14,23 @@ import {
 } from './components/Agent1LogsView';
 import { Agent2TheoreticalView } from './components/Agent2TheoreticalView';
 import { Agent3AnomaliesView } from './components/Agent3AnomaliesView';
-import { TopologySvgGraph } from './components/Charts';
 import { FinalReportModal } from './components/FinalReportModal';
 import { EquipmentLogsModal } from './components/EquipmentLogsModal';
 import { stripBom, validateCsvClient } from './utils/csvValidation';
+import {
+  SPREADSHEET_ACCEPT,
+  buildExcelInjectionFeedback,
+  isExcelFile,
+  postExcelUpload,
+} from './utils/excelUpload';
 
-type TabId = 'overview' | 'agent1' | 'agent2' | 'agent3' | 'topology';
+type TabId = 'overview' | 'agent1' | 'agent2' | 'agent3';
 
 const NAV_ITEMS: { id: TabId; label: string }[] = [
   { id: 'overview', label: "Vue d'ensemble" },
   { id: 'agent1', label: 'Agent Logs & IA' },
   { id: 'agent2', label: 'Simulation Théorique' },
   { id: 'agent3', label: 'Détection & Alertes' },
-  { id: 'topology', label: 'Topologie' },
 ];
 
 function statusStyle(level: HealthLevel): { label: string; glyph: string; textClass: string } {
@@ -45,15 +46,11 @@ function statusStyle(level: HealthLevel): { label: string; glyph: string; textCl
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('overview');
   const [pipeline, setPipeline] = useState<FullPipelineResult | null>(null);
-  const [topology, setTopology] = useState<TopologyResponse | null>(null);
-  const [selectedTopoNode, setSelectedTopoNode] = useState<string>('');
-  const [failureSim, setFailureSim] = useState<FailureSimResponse | null>(null);
-  const [trafficSim, setTrafficSim] = useState<TrafficSimResponse | null>(null);
-  const [trafficMult, setTrafficMult] = useState<number>(1.3);
   const [aiBrief, setAiBrief] = useState<GeminiAgentBrief | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiLoading, setAiLoading] = useState<boolean>(false);
   const [isBusy, setIsBusy] = useState<boolean>(false);
+  const [excelImportCount, setExcelImportCount] = useState(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [showReport, setShowReport] = useState<boolean>(false);
@@ -64,18 +61,10 @@ export default function App() {
   const loadInitial = useCallback(async () => {
     setLoading(true);
     try {
-      const [pipeRes, topoRes] = await Promise.all([
-        fetch('/api/agents/pipeline'),
-        fetch('/topology'),
-      ]);
+      const pipeRes = await fetch('/api/agents/pipeline');
       if (!pipeRes.ok) throw new Error('Impossible de charger le pipeline multi-agents');
       const pipeData: FullPipelineResult = await pipeRes.json();
       setPipeline(pipeData);
-      if (topoRes.ok) {
-        const topoData: TopologyResponse = await topoRes.json();
-        setTopology(topoData);
-        setSelectedTopoNode((prev) => prev || topoData.nodes[0]?.node_id || '');
-      }
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur réseau');
@@ -136,10 +125,44 @@ export default function App() {
     }
   };
 
+  const handleUploadExcel = async (payload: {
+    file: File;
+    horizonMinutes: number;
+    epochs: number;
+  }): ReturnType<typeof postExcelUpload> => {
+    setIsBusy(true);
+    setError(null);
+    try {
+      const res = await postExcelUpload(payload);
+      if (res.ok) {
+        const { import_report: _r, pipeline_updated: _u, ...snapshot } = res.data;
+        setPipeline(snapshot);
+        setExcelImportCount((n) => n + 1);
+      }
+      return res;
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
   const handleHeaderCsvPick = async (file: File | undefined) => {
     if (!file) return;
     setError(null);
     setActiveTab('agent1');
+    if (isExcelFile(file)) {
+      const res = await handleUploadExcel({
+        file,
+        horizonMinutes: pipeline?.agent1.horizon_minutes ?? 60,
+        epochs: Math.max(20, pipeline?.agent1.training.epochs.length ?? 28),
+      });
+      setHeaderCsvFeedback(
+        res.ok
+          ? buildExcelInjectionFeedback(res.data)
+          : { type: 'error', title: 'Échec de l’import Excel', details: [res.error] }
+      );
+      if (headerFileRef.current) headerFileRef.current.value = '';
+      return;
+    }
     try {
       const content = stripBom(await file.text());
       const validation = validateCsvClient(file, content);
@@ -296,55 +319,6 @@ export default function App() {
     }
   };
 
-  const runTopologyFailureSim = async () => {
-    if (!selectedTopoNode) return;
-    setError(null);
-    try {
-      const res = await fetch('/simulate/failure', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          failed_nodes: [selectedTopoNode],
-          scenario_name: `cascade_${selectedTopoNode}`,
-        }),
-      });
-      if (!res.ok) throw new Error('Simulation de panne impossible');
-      setFailureSim(await res.json());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur simulation');
-    }
-  };
-
-  const runTopologyTrafficSim = async () => {
-    setError(null);
-    try {
-      const res = await fetch('/simulate/traffic', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          scenario_name: `charge_${trafficMult.toFixed(1)}x`,
-          horizon_minutes: 30,
-          traffic_multiplier: trafficMult,
-        }),
-      });
-      if (!res.ok) throw new Error('Simulation trafic impossible');
-      setTrafficSim(await res.json());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur simulation');
-    }
-  };
-
-  const topoStatusMap = useMemo(() => {
-    const map: Record<string, HealthLevel> = {};
-    if (topology && pipeline) {
-      topology.nodes.forEach((n, idx) => {
-        const mapped = pipeline.agent3.assessments[idx % pipeline.agent3.assessments.length];
-        map[n.node_id] = mapped?.status ?? 'normal';
-      });
-    }
-    return map;
-  }, [topology, pipeline]);
-
   const isModalOpen = Boolean((showReport && pipeline) || showLogsModal);
 
   return (
@@ -383,8 +357,8 @@ export default function App() {
         <div className="shrink-0 flex items-center gap-2">
           <label
             htmlFor="header-csv-file-input"
-            title="Choisir un fichier CSV et injecter pour la prédiction"
-            aria-label="Choisir un fichier CSV et injecter pour la prédiction"
+            title="Choisir un fichier CSV ou Excel et injecter pour la prédiction"
+            aria-label="Choisir un fichier CSV ou Excel et injecter pour la prédiction"
             className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0 transition-colors select-none ${
               isBusy || loading ? 'opacity-50 pointer-events-none' : 'cursor-pointer'
             }`}
@@ -393,13 +367,13 @@ export default function App() {
               id="header-csv-file-input"
               ref={headerFileRef}
               type="file"
-              accept=".csv,text/csv,application/vnd.ms-excel"
+              accept={`.csv,text/csv,${SPREADSHEET_ACCEPT}`}
               disabled={isBusy || loading}
               onChange={(e) => handleHeaderCsvPick(e.target.files?.[0])}
               className="sr-only"
             />
             <Upload className="w-3.5 h-3.5 text-blue-700" />
-            <span className="hidden xl:inline">Importer CSV</span>
+            <span className="hidden xl:inline">Importer CSV / Excel</span>
           </label>
           <button
             type="button"
@@ -585,9 +559,8 @@ export default function App() {
               </button>
             </div>
 
-            {/* Split: Priority Action Table + Network Topology Snapshot */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              <div className="lg:col-span-7 bg-white border border-slate-200 rounded-lg overflow-hidden">
+            {/* Priority Action Table */}
+            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
                 <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
                   <h2 className="text-sm font-semibold text-slate-900">
                     Interventions préventives prioritaires
@@ -639,32 +612,6 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="lg:col-span-5 bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-slate-900">
-                    Topologie & propagation
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('topology')}
-                    className="text-xs text-blue-700 hover:underline cursor-pointer"
-                  >
-                    Simuler une panne
-                  </button>
-                </div>
-                <TopologySvgGraph
-                  topology={topology}
-                  statusByNode={topoStatusMap}
-                  selectedNode={selectedTopoNode}
-                  onSelectNode={setSelectedTopoNode}
-                />
-                <div className="flex items-center gap-4 text-[11px] text-slate-600">
-                  <span className="text-emerald-700">● Normal</span>
-                  <span className="text-amber-700">▲ Risk</span>
-                  <span className="text-red-700">■ Critique</span>
-                </div>
-              </div>
-            </div>
           </div>
         )}
 
@@ -674,6 +621,8 @@ export default function App() {
             isBusy={isBusy}
             externalFeedback={headerCsvFeedback}
             onUploadCsv={handleUploadCsv}
+            onUploadExcel={handleUploadExcel}
+            importCount={excelImportCount}
             onIngestEquipmentLogs={handleIngestEquipmentLogs}
             onRetrain={handleRetrain}
           />
@@ -698,127 +647,11 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'topology' && (
-          <div className="space-y-6">
-            <div className="border-b border-slate-200 pb-4">
-              <h1 className="text-xl font-semibold text-slate-900">
-                Topologie réseau & simulation de cascade
-              </h1>
-              <p className="text-sm text-slate-600 mt-1">
-                Testez la propagation d’une panne nœud par nœud et l’impact d’une hausse de charge
-                sur la connectivité globale.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              <div className="lg:col-span-7 bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-                <TopologySvgGraph
-                  topology={topology}
-                  statusByNode={topoStatusMap}
-                  selectedNode={selectedTopoNode}
-                  onSelectNode={setSelectedTopoNode}
-                />
-                <div className="text-xs text-slate-500">
-                  {topology
-                    ? `${topology.num_nodes} nœuds · ${topology.num_edges} liaisons · Nœud sélectionné : ${selectedTopoNode}`
-                    : 'Chargement topologie...'}
-                </div>
-              </div>
-
-              <div className="lg:col-span-5 bg-white border border-slate-200 rounded-lg p-5 space-y-5">
-                <div className="space-y-2.5 text-xs">
-                  <div className="font-semibold text-slate-900">
-                    Simulation de propagation de panne (/simulate/failure)
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <select
-                      value={selectedTopoNode}
-                      onChange={(e) => setSelectedTopoNode(e.target.value)}
-                      className="flex-1 px-2.5 py-1.5 font-mono border border-slate-300 rounded-md bg-white"
-                    >
-                      {(topology?.nodes ?? []).map((n) => (
-                        <option key={n.node_id} value={n.node_id}>
-                          {n.node_id} ({n.node_type})
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={runTopologyFailureSim}
-                      className="px-3.5 py-1.5 font-medium text-white bg-red-700 rounded-md hover:bg-red-800 whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      Simuler la panne
-                    </button>
-                  </div>
-                  {failureSim && (
-                    <div className="bg-slate-50 border border-slate-200 rounded-md p-3 space-y-1 font-mono text-[11px]">
-                      <div>Scénario : {failureSim.scenario_name}</div>
-                      <div>
-                        Pannes initiales : {failureSim.initial_failures} · Cascade :{' '}
-                        {failureSim.cascade_failures} · Total affecté :{' '}
-                        {failureSim.total_affected_nodes}
-                      </div>
-                      <div>
-                        Connectivité :{' '}
-                        {failureSim.connectivity_impact.is_connected ? 'Connecté' : 'Fragmenté'} (
-                        {failureSim.connectivity_impact.num_components} composantes,{' '}
-                        {failureSim.connectivity_impact.isolated_nodes} isolés)
-                      </div>
-                      <div>
-                        Hausse latence estimée : +{failureSim.estimated_latency_increase_pct}%
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                <div className="border-t border-slate-200 pt-4 space-y-2.5 text-xs">
-                  <div className="font-semibold text-slate-900">
-                    Simulation d’évolution de charge (/simulate/traffic)
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <label className="text-slate-600" htmlFor="mult">
-                      Multiplicateur :
-                    </label>
-                    <input
-                      id="mult"
-                      type="number"
-                      min={0.2}
-                      max={4}
-                      step={0.1}
-                      value={trafficMult}
-                      onChange={(e) => setTrafficMult(Number(e.target.value) || 1.0)}
-                      className="w-20 px-2 py-1.5 font-mono border border-slate-300 rounded-md"
-                    />
-                    <button
-                      type="button"
-                      onClick={runTopologyTrafficSim}
-                      className="px-3.5 py-1.5 font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      Simuler le trafic
-                    </button>
-                  </div>
-                  {trafficSim && (
-                    <div className="bg-slate-50 border border-slate-200 rounded-md p-3 space-y-1 font-mono text-[11px]">
-                      <div>Scénario : {trafficSim.scenario_name}</div>
-                      <div>
-                        Trafic pic : {trafficSim.peak_traffic_mbps.toFixed(0)} Mbps · Congestion
-                        max : {(trafficSim.max_congestion_ratio * 100).toFixed(1)}%
-                      </div>
-                      <div>Étapes simulées : {trafficSim.steps_simulated}</div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
       </main>
 
       {showReport && pipeline && (
         <FinalReportModal
           pipeline={pipeline}
-          failureSim={failureSim}
-          trafficSim={trafficSim}
           aiBrief={aiBrief}
           onClose={() => setShowReport(false)}
         />

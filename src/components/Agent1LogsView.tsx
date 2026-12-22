@@ -9,19 +9,23 @@ import {
   Upload,
   XCircle,
 } from 'lucide-react';
-import type { Agent1Result, FullPipelineResult } from '../../shared/types';
+import type { Agent1Result, ExcelUploadResponse, FullPipelineResult } from '../../shared/types';
 import { stripBom, validateCsvClient } from '../utils/csvValidation';
+import { SPREADSHEET_ACCEPT, buildExcelInjectionFeedback, isExcelFile } from '../utils/excelUpload';
 import { ScientificLineChart } from './Charts';
+import { DetectionPanel } from './DetectionPanel';
 
 const FORMAT_LABELS: Record<Agent1Result['detected_format'], string> = {
   csv: 'CSV structuré',
   json: 'JSON structuré',
   syslog: 'Syslog / texte libre',
   sample: 'Jeu interne (non live)',
+  excel: 'Classeur Excel',
 };
 
 const INGESTION_METHOD_LABELS: Record<NonNullable<Agent1Result['ingestion_method']>, string> = {
   csv_upload: 'Import fichier CSV',
+  excel_upload: 'Import classeur Excel',
   equipment_logs: 'Alarmes & logs d’équipements',
   startup: 'Chargement initial serveur',
 };
@@ -86,9 +90,18 @@ export function Agent1LogsView({
   isBusy,
   externalFeedback,
   onUploadCsv,
+  onUploadExcel,
   onIngestEquipmentLogs,
   onRetrain,
+  importCount = 0,
 }: {
+  /** Incremented after each Excel import, also those that leave the measurements unchanged. */
+  importCount?: number;
+  onUploadExcel: (payload: {
+    file: File;
+    horizonMinutes: number;
+    epochs: number;
+  }) => Promise<{ ok: true; data: ExcelUploadResponse } | { ok: false; error: string }>;
   agent1: Agent1Result;
   isBusy: boolean;
   externalFeedback?: InjectionFeedback | null;
@@ -174,6 +187,18 @@ export function Agent1LogsView({
   const handleCsvChange = async (file: File | undefined) => {
     if (!file) return;
     setFeedback(null);
+    if (isExcelFile(file)) {
+      setSelectedCsv(null);
+      const res = await onUploadExcel({ file, horizonMinutes, epochs });
+      setFeedback(
+        res.ok
+          ? buildExcelInjectionFeedback(res.data)
+          : { type: 'error', title: 'Échec de l’import Excel', details: [res.error] }
+      );
+      if (res.ok) setSelectedNodeId(res.data.agent1.nodes[0]?.node_id ?? '');
+      if (fileRef.current) fileRef.current.value = '';
+      return;
+    }
     try {
       const rawContent = await file.text();
       const content = stripBom(rawContent);
@@ -448,6 +473,8 @@ export function Agent1LogsView({
         </div>
       </div>
 
+      <DetectionPanel refreshKey={`${agent1.source_name}|${agent1.training.trained_at}|${importCount}`} />
+
       {/* Upload + Controls Split */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-5 bg-white border border-slate-200 rounded-lg p-5 space-y-4">
@@ -463,7 +490,7 @@ export function Agent1LogsView({
           {/* Voie 1 : Import CSV */}
           <div className="space-y-2.5">
             <div className="text-xs font-medium text-slate-800">
-              1. Importer un fichier CSV
+              1. Importer un fichier CSV ou un classeur Excel
             </div>
             <label
               htmlFor="agent1-csv-file-input"
@@ -490,9 +517,9 @@ export function Agent1LogsView({
                 id="agent1-csv-file-input"
                 ref={fileRef}
                 type="file"
-                accept=".csv,text/csv,application/vnd.ms-excel"
+                accept={`.csv,text/csv,${SPREADSHEET_ACCEPT}`}
                 disabled={isBusy}
-                aria-label="Choisir un fichier .csv pour l’injection et la prédiction"
+                aria-label="Choisir un fichier .csv ou .xlsx pour l’injection et la prédiction"
                 onChange={(e) => handleCsvChange(e.target.files?.[0])}
                 className="sr-only"
               />
@@ -505,11 +532,11 @@ export function Agent1LogsView({
                 {isBusy
                   ? 'Injection et prédiction en cours…'
                   : isDraggingCsv
-                    ? 'Déposez le fichier .csv ici'
-                    : 'Choisir un fichier .csv'}
+                    ? 'Déposez le fichier ici'
+                    : 'Choisir un fichier .csv ou .xlsx'}
               </span>
               <span className="text-[11px] font-normal text-slate-500 text-center">
-                Cliquez ou glissez-déposez un CSV (séparateur , ; ou tabulation)
+                CSV (séparateur , ; ou tabulation) ou classeur Excel : les onglets de mesures, d’alarmes et d’inventaire sont reconnus automatiquement
               </span>
             </label>
 

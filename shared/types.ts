@@ -1,4 +1,3 @@
-export type NodeType = 'base_station' | 'router' | 'gateway' | 'edge_server';
 export type Priority = 'critical' | 'high' | 'medium' | 'low';
 export type HealthLevel = 'normal' | 'risk' | 'critique';
 export type TechPresetId =
@@ -8,160 +7,15 @@ export type TechPresetId =
   | 'mmwave_60ghz';
 export type ModulationOrder = 4 | 16 | 64 | 256 | 1024;
 
-export interface NodeState {
-  node_id: string;
-  traffic_mbps: number;
-  capacity_mbps: number;
-  utilization: number;
-  is_congested: boolean;
-  is_overloaded: boolean;
-  is_failed: boolean;
-  failure_risk: number;
-  congestion_risk: number;
-}
-
-export interface TopologyNode {
-  node_id: string;
-  node_type: NodeType;
-  capacity_mbps: number;
-  latitude: number;
-  longitude: number;
-  region: string;
-}
-
-export interface TopologyEdge {
-  source: string;
-  target: string;
-  bandwidth_mbps: number;
-  latency_ms: number;
-  reliability: number;
-}
-
-export interface TopologyResponse {
-  num_nodes: number;
-  num_edges: number;
-  nodes: TopologyNode[];
-  edges: TopologyEdge[];
-}
-
-export interface TrafficPredictionRequest {
-  node_id: string;
-  horizon_minutes?: number;
-}
-
-export interface TrafficPredictionResponse {
-  /** Always 'simulated': sinusoid + random noise, no forecasting model. */
-  data_origin: 'simulated';
-  notice: string;
-  node_id: string;
-  horizon_minutes: number;
-  predicted_traffic_mbps: number[];
-  confidence_interval_low: number[];
-  confidence_interval_high: number[];
-  peak_predicted_mbps: number;
-  will_congest: boolean;
-  congest_at_minute: number | null;
-}
-
-export interface SimulationStepSummary {
-  step: number;
-  time_minutes: number;
-  failure_ratio: number;
-  congestion_ratio: number;
-  newly_failed: string[];
-  total_traffic_mbps: number;
-}
-
-export interface ConnectivityImpact {
-  is_connected: boolean;
-  num_components: number;
-  largest_component_size: number;
-  isolated_nodes: number;
-}
-
-export interface FailureSimRequest {
-  failed_nodes: string[];
-  scenario_name?: string;
-}
-
-export interface FailureSimResponse {
-  scenario_name: string;
-  initial_failures: number;
-  cascade_failures: number;
-  total_affected_nodes: number;
-  peak_failure_ratio: number;
-  estimated_latency_increase_pct: number;
-  steps: SimulationStepSummary[];
-  connectivity_impact: ConnectivityImpact;
-}
-
-export interface TrafficSimRequest {
-  scenario_name?: string;
-  horizon_minutes?: number;
-  traffic_multiplier?: number;
-}
-
-export interface TrafficSimResponse {
-  scenario_name: string;
-  horizon_minutes: number;
-  max_congestion_ratio: number;
-  peak_traffic_mbps: number;
-  steps_simulated: number;
-}
-
-export interface Recommendation {
-  action_type: string;
-  priority: Priority;
-  target_nodes: string[];
-  description: string;
-  benefit_estimate: string;
-  execution_command: string;
-}
-
-export interface RiskSummary {
-  total_nodes: number;
-  failed_nodes: number;
-  overloaded_nodes: number;
-  congested_nodes: number;
-  avg_utilization: number;
-  high_risk_nodes: number;
-  network_health_score: number;
-}
-
-export interface RecommendResponse {
-  timestamp: string;
-  num_nodes: number;
-  recommendations: Recommendation[];
-  risk_summary: RiskSummary;
-  critical_count: number;
-}
-
-export interface LiveTickResponse {
-  /** Always 'simulated': values are drawn at random, never measured on equipment. */
-  data_origin: 'simulated';
-  notice: string;
-  nodes: NodeState[];
-  recommend: RecommendResponse;
-  simulation: {
-    scenario_name: string;
-    horizon_minutes: number;
-    steps_simulated: number;
-    peak_failure_ratio: number;
-    cascade_failures: number;
-    peak_congestion_ratio: number;
-    estimated_latency_increase_pct: number;
-  };
-}
-
 export interface HealthResponse {
   status: string;
   timestamp: string;
   version: string;
   components: {
-    prediction_model: string;
-    simulation_engine: string;
-    decision_layer: string;
-    gemini_ai_agent?: string;
+    log_training_agent: string;
+    theoretical_agent: string;
+    anomaly_agent: string;
+    gemini_ai_agent: string;
   };
 }
 
@@ -263,8 +117,8 @@ export interface NodeForecastSeries {
 export interface Agent1Result {
   source_name: string;
   detected_origin_label?: string;
-  ingestion_method?: 'csv_upload' | 'equipment_logs' | 'startup';
-  detected_format: 'csv' | 'json' | 'syslog' | 'sample';
+  ingestion_method?: 'csv_upload' | 'excel_upload' | 'equipment_logs' | 'startup';
+  detected_format: 'csv' | 'json' | 'syslog' | 'sample' | 'excel';
   origin: 'measured_log' | 'sample_synthetic';
   total_rows_parsed: number;
   skipped_rows: number;
@@ -469,6 +323,118 @@ export interface FullPipelineResult {
   agent1: Agent1Result;
   agent2: Agent2Result;
   agent3: Agent3Result;
+}
+
+// ===========================================================================
+// Excel import, alarms and automatic equipment detection
+// ===========================================================================
+
+export type AlarmSeverity = 'critical' | 'major' | 'minor' | 'warning' | 'info';
+
+export interface AlarmEvent {
+  id: string;
+  node_id: string;
+  raised_at: string;
+  cleared_at: string | null;
+  /** False once the alarm is cleared (clear time or a "cleared" state in the source). */
+  active: boolean;
+  code: string;
+  description: string;
+  severity: AlarmSeverity;
+  /** Alarm that typically interrupts traffic (LOS, LOF, link down, equipment failure…). */
+  service_affecting: boolean;
+  source: string;
+}
+
+export interface DetectedEquipment {
+  node_id: string;
+  vendor: string | null;
+  model: string | null;
+  tech_type: TechPresetId | null;
+  /** Which clue gave the technology; 'nom' (equipment name) is only a weak hint. */
+  tech_source: 'colonne' | 'modèle' | 'fréquence' | 'nom' | null;
+  /** Core-network function (SMF, AMF, MME…) when the node is not a radio or transport link. */
+  network_function: string | null;
+  ip_address: string | null;
+  /** Each clue used, in plain words (e.g. "sysObjectID 1.3.6.1.4.1.2011 → Huawei"). */
+  detection_basis: string[];
+  confidence: 'élevé' | 'moyen' | 'faible';
+  measurement_rows: number;
+  /** Samples of other indicators (KPI counters) that are not radio/transport measurements. */
+  kpi_samples: number;
+  alarm_count: number;
+  active_alarm_count: number;
+}
+
+/** One value of a named indicator, kept as imported (no unit conversion, no imputation). */
+export interface KpiSample {
+  node_id: string;
+  timestamp: string;
+  name: string;
+  value: number;
+}
+
+export interface KpiSeriesSummary {
+  node_id: string;
+  name: string;
+  samples: number;
+  first_at: string;
+  last_at: string;
+  last_value: number;
+  min: number;
+  max: number;
+}
+
+export interface KpiResponse {
+  source_name: string;
+  total_samples: number;
+  series: KpiSeriesSummary[];
+  /** Raw samples, only when one node and one indicator are requested. */
+  samples?: KpiSample[];
+}
+
+export interface EquipmentInventoryResponse {
+  detection_method: string;
+  source_name: string;
+  equipment: DetectedEquipment[];
+}
+
+export interface AlarmsResponse {
+  source_name: string;
+  total: number;
+  active: number;
+  by_severity: Record<AlarmSeverity, number>;
+  alarms: AlarmEvent[];
+}
+
+/** 'kpi': long-format indicators (one row per node, indicator and time) that are not radio measurements. */
+export type SheetKind = 'measurements' | 'alarms' | 'inventory' | 'kpi' | 'ignored';
+
+export interface SheetDetection {
+  sheet_name: string;
+  kind: SheetKind;
+  /** 1-based row of the header, as Excel numbers it. */
+  header_row: number | null;
+  data_rows: number;
+  column_mapping: { column: string; field: string }[];
+  unmapped_columns: string[];
+  reason: string;
+}
+
+export interface ExcelImportReport {
+  file_name: string;
+  imported_at: string;
+  sheets: SheetDetection[];
+  measurement_rows: number;
+  alarm_count: number;
+  kpi_samples: number;
+  equipment_count: number;
+  warnings: string[];
+}
+
+export interface ExcelUploadResponse extends FullPipelineResult {
+  import_report: ExcelImportReport;
+  pipeline_updated: boolean;
 }
 
 export interface GeminiAgentBrief {

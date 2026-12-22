@@ -1,12 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, Download, FileText, Printer, X } from 'lucide-react';
-import type {
-  FailureSimResponse,
-  FullPipelineResult,
-  GeminiAgentBrief,
-  HealthLevel,
-  TrafficSimResponse,
-} from '../../shared/types';
+import type { FullPipelineResult, GeminiAgentBrief, HealthLevel } from '../../shared/types';
 
 function levelLabel(level: HealthLevel): string {
   if (level === 'critique') return 'Critique';
@@ -62,14 +56,10 @@ const PRINT_STYLE_ID = 'dynamic-print-page-style';
 
 export function FinalReportModal({
   pipeline,
-  failureSim,
-  trafficSim,
   aiBrief,
   onClose,
 }: {
   pipeline: FullPipelineResult;
-  failureSim: FailureSimResponse | null;
-  trafficSim: TrafficSimResponse | null;
   aiBrief: GeminiAgentBrief | null;
   onClose: () => void;
 }) {
@@ -226,16 +216,8 @@ export function FinalReportModal({
       text: `Adapter les seuils de décision (actuellement ΔRx ${agent3.thresholds_used.rx_delta_risk_db}/${agent3.thresholds_used.rx_delta_critique_db} dB, charge ${Math.round(agent3.thresholds_used.util_risk * 100)}/${Math.round(agent3.thresholds_used.util_critique * 100)}%, BER ${agent3.thresholds_used.ber_risk.toExponential(0)}/${agent3.thresholds_used.ber_critique.toExponential(0)}) aux SLA spécifiques de chaque technologie.`,
     });
 
-    if (failureSim && !failureSim.connectivity_impact.is_connected) {
-      list.push({
-        category: 'Résilience topologique',
-        priority: 'Priorité 1',
-        text: `Le scénario « ${failureSim.scenario_name} » fragmente le réseau en ${failureSim.connectivity_impact.num_components} composantes (${failureSim.connectivity_impact.isolated_nodes} nœud(s) isolé(s)). Renforcer la redondance en anneau ou les liaisons de secours.`,
-      });
-    }
-
     return list;
-  }, [agent2, agent3, failureSim]);
+  }, [agent2, agent3]);
 
   const decisionSummary = useMemo(() => {
     if (agent3.counts.critique > 0 && agent3.counts.uncertain === agent3.counts.total) {
@@ -276,17 +258,6 @@ export function FinalReportModal({
       `- Capacité Shannon : ${sim.shannon_capacity_mbps} Mbps · Capacité utile : ${sim.effective_capacity_mbps} Mbps`,
       `- BER théorique : ${sim.theoretical_ber.toExponential(2)} · Latence M/M/1 : ${sim.theoretical_latency_ms} ms (blocage Erlang-B : ${(sim.erlang_blocking_prob * 100).toFixed(3)}%)`,
     ];
-
-    if (failureSim) {
-      lines.push(
-        `- Simulation de panne (${failureSim.scenario_name}) : ${failureSim.total_affected_nodes} nœud(s) affecté(s), latence +${failureSim.estimated_latency_increase_pct}%, réseau ${failureSim.connectivity_impact.is_connected ? 'connecté' : 'fragmenté'}.`
-      );
-    }
-    if (trafficSim) {
-      lines.push(
-        `- Simulation trafic (${trafficSim.scenario_name}) : trafic pic ${trafficSim.peak_traffic_mbps.toFixed(1)} Mbps, congestion max ${(trafficSim.max_congestion_ratio * 100).toFixed(1)}%.`
-      );
-    }
 
     lines.push(
       '',
@@ -383,25 +354,6 @@ export function FinalReportModal({
       ['simulation', 'BER théorique', sim.theoretical_ber.toExponential(2), `Latence M/M/1 ${sim.theoretical_latency_ms} ms`],
       ['synthese', 'Comptage états', `Critique: ${agent3.counts.critique} | Risk: ${agent3.counts.risk} | Normal: ${agent3.counts.normal} | Incertain: ${agent3.counts.uncertain}`],
     ];
-
-    if (failureSim) {
-      rows.push([
-        'simulation_panne',
-        failureSim.scenario_name,
-        `${failureSim.total_affected_nodes} nœud(s) affecté(s)`,
-        failureSim.connectivity_impact.is_connected ? 'Connecté' : 'Fragmenté',
-        '',
-        `Hausse latence +${failureSim.estimated_latency_increase_pct}%`,
-      ]);
-    }
-    if (trafficSim) {
-      rows.push([
-        'simulation_trafic',
-        trafficSim.scenario_name,
-        `Pic ${trafficSim.peak_traffic_mbps.toFixed(1)} Mbps`,
-        `Congestion max ${(trafficSim.max_congestion_ratio * 100).toFixed(1)}%`,
-      ]);
-    }
 
     for (const a of agent3.assessments) {
       const topAction = a.preventive_actions[0];
@@ -795,16 +747,6 @@ export function FinalReportModal({
                       · Erlang-B :{' '}
                       <span className="font-mono">{(sim.erlang_blocking_prob * 100).toFixed(3)}%</span>
                     </li>
-                    {(failureSim || trafficSim) && (
-                      <li>
-                        {failureSim
-                          ? `Panne simulée (${failureSim.scenario_name}) : ${failureSim.total_affected_nodes} affectés, latence +${failureSim.estimated_latency_increase_pct}%. `
-                          : ''}
-                        {trafficSim
-                          ? `Trafic (${trafficSim.scenario_name}) : pic ${trafficSim.peak_traffic_mbps.toFixed(0)} Mbps.`
-                          : ''}
-                      </li>
-                    )}
                   </ul>
                 </div>
               )}

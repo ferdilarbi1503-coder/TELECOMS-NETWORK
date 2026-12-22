@@ -66,7 +66,7 @@ export function validateEquipmentLogsUrl(
 
 export function classifyConnector(
   sourceText: string,
-  detectedFormat: 'csv' | 'json' | 'syslog' | 'sample',
+  detectedFormat: 'csv' | 'json' | 'syslog' | 'sample' | 'excel',
   fromRemoteApi = false
 ): EquipmentLogConnector {
   if (/\b(snmp|trap|oid|mib|v2c|v3|ifoperstatus|ifadminstatus)\b/i.test(sourceText)) {
@@ -164,7 +164,7 @@ export function buildStreamEntriesFromLogs(
   options: {
     sourceName: string;
     originLabel: string;
-    detectedFormat: 'csv' | 'json' | 'syslog' | 'sample';
+    detectedFormat: 'csv' | 'json' | 'syslog' | 'sample' | 'excel';
     rawContentHint?: string;
     fromRemoteApi?: boolean;
   }
