@@ -32,7 +32,13 @@ export const FEATURE_IDS: readonly FailureFeatureId[] = [
   'distinct_codes_24h',
   'active_alarms',
   'hours_since_major',
+  'network_major_1h',
+  'network_major_6h',
+  'network_minor_1h',
 ];
+
+type NetworkFeatureId = 'network_major_1h' | 'network_major_6h' | 'network_minor_1h';
+type NodeFeatureId = Exclude<FailureFeatureId, NetworkFeatureId>;
 
 export const FEATURE_LABELS: Record<FailureFeatureId, string> = {
   major_1h: 'Alarmes majeures/critiques sur 1 h',
@@ -46,6 +52,9 @@ export const FEATURE_LABELS: Record<FailureFeatureId, string> = {
   distinct_codes_24h: 'Codes d’alarme différents sur 24 h',
   active_alarms: 'Alarmes actives',
   hours_since_major: 'Heures depuis la dernière alarme majeure',
+  network_major_1h: 'Autres équipements en alarme majeure sur 1 h',
+  network_major_6h: 'Autres équipements en alarme majeure sur 6 h',
+  network_minor_1h: 'Autres équipements en alarme mineure sur 1 h',
 };
 
 /** Beyond this, "hours since the last major alarm" carries no more information. */
@@ -117,7 +126,7 @@ export class NodeHistory {
   }
 
   /** Features at time t, from alarms raised at or before t only. */
-  features(t: number): Record<FailureFeatureId, number> {
+  features(t: number): Record<NodeFeatureId, number> {
     const minor6 = countIn(this.minor, t - 6 * HOUR, t);
     const minorPrev6 = countIn(this.minor, t - 12 * HOUR, t - 6 * HOUR);
     const lastMajorIdx = upperBound(this.major, t) - 1;
@@ -155,6 +164,55 @@ export class NodeHistory {
   }
 }
 
+/**
+ * Alarm activity on the rest of the network. Radio failures share causes across equipment
+ * (rain cells crossing several links, power or transmission outages behind several sites):
+ * how many other equipment are in alarm is a precursor no single history shows.
+ */
+export class NetworkHistory {
+  private readonly major: { t: number; key: string }[];
+  private readonly minor: { t: number; key: string }[];
+  private readonly majorTimes: number[];
+  private readonly minorTimes: number[];
+  private cacheT = Number.NaN;
+  private cache: { major1: Set<string>; major6: Set<string>; minor1: Set<string> } | null = null;
+
+  constructor(alarms: AlarmEvent[]) {
+    const events = alarms
+      .map((a) => ({ t: Date.parse(a.raised_at), key: nodeKey(a.node_id), a }))
+      .filter((e) => Number.isFinite(e.t) && e.key)
+      .sort((x, y) => x.t - y.t);
+    this.major = events.filter((e) => isMajor(e.a)).map(({ t, key }) => ({ t, key }));
+    this.minor = events.filter((e) => isMinor(e.a)).map(({ t, key }) => ({ t, key }));
+    this.majorTimes = this.major.map((e) => e.t);
+    this.minorTimes = this.minor.map((e) => e.t);
+  }
+
+  private nodesIn(events: { t: number; key: string }[], times: number[], a: number, b: number): Set<string> {
+    const set = new Set<string>();
+    for (let i = upperBound(times, a); i < upperBound(times, b); i++) set.add(events[i].key);
+    return set;
+  }
+
+  /** Other equipment (not `key`) with alarms raised in the windows ending at t. */
+  features(t: number, key: string): Record<NetworkFeatureId, number> {
+    if (t !== this.cacheT || !this.cache) {
+      this.cacheT = t;
+      this.cache = {
+        major1: this.nodesIn(this.major, this.majorTimes, t - HOUR, t),
+        major6: this.nodesIn(this.major, this.majorTimes, t - 6 * HOUR, t),
+        minor1: this.nodesIn(this.minor, this.minorTimes, t - HOUR, t),
+      };
+    }
+    const others = (s: Set<string>) => s.size - (s.has(key) ? 1 : 0);
+    return {
+      network_major_1h: others(this.cache.major1),
+      network_major_6h: others(this.cache.major6),
+      network_minor_1h: others(this.cache.minor1),
+    };
+  }
+}
+
 /** Counts are heavy-tailed (a storm can raise hundreds of alarms): compress them. */
 function transform(f: Record<FailureFeatureId, number>): number[] {
   return FEATURE_IDS.map((id) => {
@@ -183,13 +241,39 @@ export interface LogisticModel {
 
 const sigmoid = (z: number) => (z >= 0 ? 1 / (1 + Math.exp(-z)) : Math.exp(z) / (1 + Math.exp(z)));
 
-/** L2-regularized logistic regression, full-batch gradient descent on standardized features. */
-export function trainLogistic(xs: number[][], ys: number[], options?: { iterations?: number; l2?: number; rate?: number }): LogisticModel {
+/** Solve A·x = b (A symmetric positive definite, small) by Gaussian elimination with partial pivoting. */
+function solve(a: number[][], b: number[]): number[] {
+  const n = b.length;
+  const m = a.map((row, i) => [...row, b[i]]);
+  for (let col = 0; col < n; col++) {
+    let pivot = col;
+    for (let r = col + 1; r < n; r++) if (Math.abs(m[r][col]) > Math.abs(m[pivot][col])) pivot = r;
+    [m[col], m[pivot]] = [m[pivot], m[col]];
+    const p = m[col][col] || 1e-12;
+    for (let r = col + 1; r < n; r++) {
+      const f = m[r][col] / p;
+      if (f === 0) continue;
+      for (let c = col; c <= n; c++) m[r][c] -= f * m[col][c];
+    }
+  }
+  const x = new Array<number>(n).fill(0);
+  for (let r = n - 1; r >= 0; r--) {
+    let s = m[r][n];
+    for (let c = r + 1; c < n; c++) s -= m[r][c] * x[c];
+    x[r] = s / (m[r][r] || 1e-12);
+  }
+  return x;
+}
+
+/**
+ * L2-regularized logistic regression on standardized features, fitted by Newton's method (IRLS).
+ * Minimizes mean log-loss + l2/2·‖w‖² (the bias is not penalized); converges in a few iterations.
+ */
+export function trainLogistic(xs: number[][], ys: number[], options?: { iterations?: number; l2?: number }): LogisticModel {
   const n = xs.length;
   const d = xs[0]?.length ?? 0;
-  const iterations = options?.iterations ?? 800;
+  const iterations = options?.iterations ?? 30;
   const l2 = options?.l2 ?? 0.01;
-  const rate = options?.rate ?? 0.5;
 
   const lo = Array.from({ length: d }, (_, j) => xs.reduce((m, x) => Math.min(m, x[j]), Infinity));
   const hi = Array.from({ length: d }, (_, j) => xs.reduce((m, x) => Math.max(m, x[j]), -Infinity));
@@ -200,27 +284,72 @@ export function trainLogistic(xs: number[][], ys: number[], options?: { iteratio
   });
   const zs = xs.map((x) => x.map((v, j) => (v - mean[j]) / std[j]));
 
-  const weights = new Array<number>(d).fill(0);
-  // Start from the base rate, so the first steps do not just learn it
+  // Parameters: weights[0..d-1], then the bias at index d
+  const theta = new Array<number>(d + 1).fill(0);
+  // Start from the base rate
   const rate1 = Math.min(Math.max(ys.reduce((s, y) => s + y, 0) / n, 1e-4), 1 - 1e-4);
-  let bias = Math.log(rate1 / (1 - rate1));
+  theta[d] = Math.log(rate1 / (1 - rate1));
 
-  const grad = new Array<number>(d);
+  /** Regularized mean log-loss: Newton steps are shortened until it decreases. */
+  const objective = (th: number[]) => {
+    let loss = 0;
+    for (let i = 0; i < n; i++) {
+      let s = th[d];
+      for (let j = 0; j < d; j++) s += th[j] * zs[i][j];
+      // log(1 + e^s) − y·s, computed without overflow
+      loss += (s > 0 ? s + Math.log1p(Math.exp(-s)) : Math.log1p(Math.exp(s))) - ys[i] * s;
+    }
+    let reg = 0;
+    for (let j = 0; j < d; j++) reg += th[j] * th[j];
+    return loss / n + (l2 / 2) * reg;
+  };
+  let current = objective(theta);
+
   for (let it = 0; it < iterations; it++) {
-    grad.fill(0);
-    let gBias = 0;
+    const grad = new Array<number>(d + 1).fill(0);
+    const hess = Array.from({ length: d + 1 }, () => new Array<number>(d + 1).fill(0));
     for (let i = 0; i < n; i++) {
       const z = zs[i];
-      let s = bias;
-      for (let j = 0; j < d; j++) s += weights[j] * z[j];
-      const err = sigmoid(s) - ys[i];
-      gBias += err;
-      for (let j = 0; j < d; j++) grad[j] += err * z[j];
+      let s = theta[d];
+      for (let j = 0; j < d; j++) s += theta[j] * z[j];
+      const p = sigmoid(s);
+      const err = p - ys[i];
+      const w = Math.max(p * (1 - p), 1e-9);
+      for (let j = 0; j <= d; j++) {
+        const zj = j < d ? z[j] : 1;
+        grad[j] += err * zj;
+        const wz = w * zj;
+        for (let k = 0; k <= j; k++) hess[j][k] += wz * (k < d ? z[k] : 1);
+      }
     }
-    for (let j = 0; j < d; j++) weights[j] -= rate * (grad[j] / n + l2 * weights[j]);
-    bias -= rate * (gBias / n);
+    for (let j = 0; j <= d; j++) {
+      grad[j] /= n;
+      for (let k = 0; k <= j; k++) {
+        hess[j][k] /= n;
+        hess[k][j] = hess[j][k];
+      }
+      if (j < d) {
+        grad[j] += l2 * theta[j];
+        hess[j][j] += l2;
+      }
+    }
+    const step = solve(hess, grad);
+    let factor = 1;
+    let candidate = theta.map((v, j) => v - step[j]);
+    let value = objective(candidate);
+    while (!(value <= current) && factor > 1e-4) {
+      factor /= 2;
+      candidate = theta.map((v, j) => v - factor * step[j]);
+      value = objective(candidate);
+    }
+    if (!(value <= current)) break;
+    const maxStep = Math.max(...step.map((s) => Math.abs(s * factor)));
+    for (let j = 0; j <= d; j++) theta[j] = candidate[j];
+    const improvement = current - value;
+    current = value;
+    if (maxStep < 1e-7 || improvement < 1e-12) break;
   }
-  return { lo, hi, mean, std, weights, bias };
+  return { lo, hi, mean, std, weights: theta.slice(0, d), bias: theta[d] };
 }
 
 export function standardize(model: LogisticModel, x: number[]): number[] {
@@ -315,6 +444,7 @@ export function runFailurePrediction(alarms: AlarmEvent[], options: FailurePredi
     groups.set(key, g);
   }
   const histories = new Map([...groups].map(([k, g]) => [k, { history: new NodeHistory(g.alarms) }]));
+  const network = new NetworkHistory(alarms);
   const names = new Map([...groups].map(([k, g]) => [k, g.name]));
   for (const n of options.knownNodes ?? []) {
     const key = nodeKey(n);
@@ -387,7 +517,7 @@ export function runFailurePrediction(alarms: AlarmEvent[], options: FailurePredi
   const samples: Sample[] = [];
   for (let t = gridStart; t <= lastLabeled; t += stepMs) {
     for (const [key, { history }] of histories) {
-      const raw = history.features(t);
+      const raw = { ...history.features(t), ...network.features(t, key) };
       samples.push({ node: key, t, raw, x: transform(raw), y: history.failsWithin(t, horizonMs) ? 1 : 0 });
     }
   }
@@ -509,7 +639,7 @@ export function runFailurePrediction(alarms: AlarmEvent[], options: FailurePredi
 
   const nodes: FailureRiskNode[] = [...names].map(([key, name]) => {
     const history = histories.get(key)?.history ?? new NodeHistory([]);
-    const raw = history.features(now);
+    const raw = { ...history.features(now), ...network.features(now, key) };
     const x = transform(raw);
     const z = standardize(finalModel, x);
     const p = predictProbability(finalModel, x);

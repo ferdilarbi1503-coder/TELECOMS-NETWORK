@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { AlarmEvent, AlarmSeverity } from '../shared/types.js';
 import {
+  NetworkHistory,
   NodeHistory,
   predictProbability,
   rocAuc,
@@ -102,4 +103,28 @@ test('ROC AUC and clipping to the training range', () => {
   const model = trainLogistic(xs, ys);
   assert.ok(model.weights[0] > 0);
   assert.equal(predictProbability(model, [1000]), predictProbability(model, [3]), 'no extrapolation beyond what was seen');
+});
+
+test('network context counts the other equipment in alarm, never the node itself', () => {
+  const net = new NetworkHistory([
+    alarm('FH-A', -5, 'major'),
+    alarm('FH-A', 0, 'major'),
+    alarm('FH-B', 0.5, 'critical'),
+    alarm('FH-C', 0.8, 'minor'),
+    alarm('FH-D', -0.5, 'minor'),
+  ]);
+  const t = T0 + HOUR;
+  // Windows are (t - w, t]: FH-A at exactly t - 1 h is outside the 1 h window, FH-D too
+  assert.deepEqual(net.features(t, 'FH-A'), { network_major_1h: 1, network_major_6h: 1, network_minor_1h: 1 });
+  assert.deepEqual(net.features(t, 'FH-C'), { network_major_1h: 1, network_major_6h: 2, network_minor_1h: 0 });
+  // 6 h later only FH-B (raised at 0.5 h) is still in the 6 h window
+  assert.deepEqual(net.features(T0 + 6 * HOUR, 'FH-C'), { network_major_1h: 0, network_major_6h: 1, network_minor_1h: 0 });
+});
+
+test('logistic fit stays finite on separable data', () => {
+  const xs = [[-2], [-1.5], [-1], [1], [1.5], [2]];
+  const ys = [0, 0, 0, 1, 1, 1];
+  const m = trainLogistic(xs, ys);
+  assert.ok(m.weights.every(Number.isFinite) && Number.isFinite(m.bias));
+  assert.ok(predictProbability(m, [2]) > 0.9 && predictProbability(m, [-2]) < 0.1);
 });

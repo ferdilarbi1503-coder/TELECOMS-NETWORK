@@ -18,9 +18,11 @@ Exception : le fichier data/openrainer_lepida_fh_real.csv n'est pas couvert
 par ce texte. Il provient du jeu de données OpenRainER-CML de Lepida S.c.p.A.
 (DOI 10.5281/zenodo.10593848) et reste soumis à sa propre licence,
 Creative Commons Attribution 4.0 International (CC BY 4.0).
-De même, les fichiers du dossier data/zenodo_7003755_5gc_fault/ proviennent
-du jeu « data of 5GC network fault » de konghuaming (DOI 10.5281/zenodo.7003755)
-et restent sous licence CC BY 4.0.
+De même, le fichier data/openrainer_lepida_alarms_2022-08.xlsx est une
+œuvre dérivée du même jeu OpenRainER-CML, sous licence CC BY 4.0 : ses alarmes
+ont été calculées à partir des niveaux reçus (RSL) mesurés en août 2022 par le
+script scripts/derive_openrainer_alarms.py (modification : seuils de type NMS
+appliqués aux mesures). Ce ne sont pas des alarmes publiées par Lepida.
 
 LE LOGICIEL EST FOURNI « EN L'ÉTAT », SANS GARANTIE D'AUCUNE SORTE.
 
@@ -43,9 +45,11 @@ Exception: the file data/openrainer_lepida_fh_real.csv is not covered by
 this notice. It comes from the OpenRainER-CML dataset by Lepida S.c.p.A.
 (DOI 10.5281/zenodo.10593848) and remains under its own licence, Creative
 Commons Attribution 4.0 International (CC BY 4.0).
-Likewise, the files in data/zenodo_7003755_5gc_fault/ come from the dataset
-"data of 5GC network fault" by konghuaming (DOI 10.5281/zenodo.7003755) and
-remain under CC BY 4.0.
+Likewise, data/openrainer_lepida_alarms_2022-08.xlsx is a derivative of the
+same OpenRainER-CML dataset, under CC BY 4.0: its alarms were computed from the
+received signal levels (RSL) measured in August 2022 by
+scripts/derive_openrainer_alarms.py (change made: NMS-style thresholds applied
+to the measurements). They are not alarms published by Lepida.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
 

@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Copy, Download, FileText, Printer, X } from 'lucide-react';
-import type { FullPipelineResult, GeminiAgentBrief, HealthLevel } from '../../shared/types';
+import { Check, Copy, Download, FileSpreadsheet, FileText, Printer, X } from 'lucide-react';
+import type { DashboardResponse, FullPipelineResult, GeminiAgentBrief, HealthLevel } from '../../shared/types';
+
+const SEVERITY_ROWS = [
+  ['critical', 'Critiques'],
+  ['major', 'Majeures'],
+  ['minor', 'Mineures'],
+  ['warning', 'Avertissements'],
+  ['info', 'Info'],
+] as const;
 
 function levelLabel(level: HealthLevel): string {
   if (level === 'critique') return 'Critique';
@@ -33,6 +41,7 @@ interface PrintOptions {
   colorMode: 'color' | 'bw';
   includeAgent1: boolean;
   includeAgent2: boolean;
+  includeAlarms: boolean;
   includeTable: boolean;
   includeComments: boolean;
   includeAdvice: boolean;
@@ -46,6 +55,7 @@ const DEFAULT_PRINT_OPTIONS: PrintOptions = {
   colorMode: 'color',
   includeAgent1: true,
   includeAgent2: true,
+  includeAlarms: true,
   includeTable: true,
   includeComments: true,
   includeAdvice: true,
@@ -71,6 +81,18 @@ export function FinalReportModal({
   const [printOptions, setPrintOptions] = useState<PrintOptions>(DEFAULT_PRINT_OPTIONS);
 
   const generatedAt = useMemo(() => new Date().toISOString(), []);
+  const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/dashboard', { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((d: DashboardResponse | null) => setDashboard(d))
+      .catch(() => {
+        /* the section is simply left out */
+      });
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     const cleanup = () => {
@@ -435,6 +457,15 @@ export function FinalReportModal({
               <Download className="w-3.5 h-3.5" />
               Export .csv
             </button>
+            <a
+              href="/api/report/maintenance.xlsx"
+              download
+              title="Classeur Excel : synthèse, équipements, actions préventives, alarmes, prédiction de pannes"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+              Export Excel
+            </a>
             <button
               type="button"
               onClick={() => setShowPrintOptions((prev) => !prev)}
@@ -563,6 +594,16 @@ export function FinalReportModal({
               <label className="inline-flex items-center gap-1.5 cursor-pointer">
                 <input
                   type="checkbox"
+                  checked={printOptions.includeAlarms}
+                  onChange={(e) =>
+                    setPrintOptions((prev) => ({ ...prev, includeAlarms: e.target.checked }))
+                  }
+                />
+                Alarmes &amp; prédiction
+              </label>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
                   checked={printOptions.includeTable}
                   onChange={(e) =>
                     setPrintOptions((prev) => ({ ...prev, includeTable: e.target.checked }))
@@ -680,6 +721,84 @@ export function FinalReportModal({
               </div>
             </div>
           </div>
+
+          {/* Alarms and failure prediction */}
+          {printOptions.includeAlarms && dashboard && (
+            <div className="border border-slate-200 rounded-lg p-4 space-y-3 print-avoid-break">
+              <h3 className="text-sm font-semibold text-slate-900">Alarmes et prédiction de pannes</h3>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-[11px]">
+                <div className="space-y-1">
+                  <div className="font-medium text-slate-900">
+                    Alarmes : {dashboard.alarms.total} dont {dashboard.alarms.active} active(s)
+                  </div>
+                  <ul className="space-y-0.5">
+                    {SEVERITY_ROWS.map(([key, label]) => (
+                      <li key={key} className="flex justify-between gap-2">
+                        <span>{label} (actives / total)</span>
+                        <span className="font-mono">
+                          {dashboard.alarms.active_by_severity[key]} / {dashboard.alarms.by_severity[key]}
+                        </span>
+                      </li>
+                    ))}
+                    <li className="flex justify-between gap-2">
+                      <span>Actives à impact service</span>
+                      <span className="font-mono">{dashboard.alarms.active_service_affecting}</span>
+                    </li>
+                  </ul>
+                </div>
+                <div className="space-y-1">
+                  <div className="font-medium text-slate-900">
+                    Risque de panne à {dashboard.prediction.horizon_h} h
+                    {dashboard.prediction.status === 'trained' ? ` : ${dashboard.prediction.high_risk} équipement(s) à risque élevé` : ''}
+                  </div>
+                  {dashboard.prediction.status === 'trained' ? (
+                    <>
+                      <ul className="space-y-0.5">
+                        {dashboard.prediction.top_risk.map((n) => (
+                          <li key={n.node_id} className="flex justify-between gap-2">
+                            <span className="font-mono truncate" title={n.node_id}>
+                              {n.node_id}
+                            </span>
+                            <span className="font-mono shrink-0">
+                              {Math.round((n.probability ?? 0) * 100)} % · {n.level}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                      <p className="text-slate-500">
+                        F1 en test {dashboard.prediction.f1 ?? '—'} (règle naïve {dashboard.prediction.baseline_f1 ?? '—'}) · AUC{' '}
+                        {dashboard.prediction.auc ?? '—'}
+                        {dashboard.prediction.reliable === false ? ' · indicatif' : ''}. Calculé pour le{' '}
+                        {dashboard.prediction.predicted_at.slice(0, 16).replace('T', ' ')} UTC.
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-slate-500">
+                      {dashboard.prediction.status === 'no_alarms' ? 'Aucune alarme pour apprendre.' : 'Historique d’alarmes insuffisant.'}
+                    </p>
+                  )}
+                </div>
+                <div className="space-y-1">
+                  <div className="font-medium text-slate-900">Équipements les plus en alarme</div>
+                  <ul className="space-y-0.5">
+                    {dashboard.alarms.top_equipment.map((e) => (
+                      <li key={e.node_id} className="flex justify-between gap-2">
+                        <span className="font-mono truncate" title={e.node_id}>
+                          {e.node_id}
+                        </span>
+                        <span className="font-mono shrink-0">
+                          {e.active_alarms} / {e.major_alarms} / {e.alarms}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  {dashboard.alarms.top_equipment.length > 0 && (
+                    <p className="text-slate-500">actives / majeures ou critiques / total</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* 1 & 2 Side-by-Side Syntheses */}
           {(printOptions.includeAgent1 || printOptions.includeAgent2) && (

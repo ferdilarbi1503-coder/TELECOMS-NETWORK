@@ -142,20 +142,22 @@ export function parseValueWithUnit(raw: unknown, kind: MetricKind = 'plain'): Pa
 
 function normalizeTech(raw: unknown): TechPresetId | undefined {
   const s = String(raw ?? '').toLowerCase();
-  if (s.includes('fiber') || s.includes('fibre') || s.includes('dwdm') || s.includes('opt')) {
-    return 'fiber_dwdm';
-  }
-  if (s.includes('5g') || s.includes('nr') || s.includes('gnb')) return 'nr_5g_3500';
-  if (s.includes('60') || s.includes('mmw')) return 'mmwave_60ghz';
-  if (s.includes('fh') || s.includes('micro') || s.includes('18')) return 'microwave_18ghz';
+  if (s.includes('mmw') || s.includes('60g') || /\be-?band\b/.test(s)) return 'mmwave_60ghz';
+  if (s.includes('5g') || /\bnr\b/.test(s) || s.includes('gnb') || s.includes('gnodeb')) return 'nr_5g_3500';
+  if (s.includes('4g') || s.includes('lte') || s.includes('enodeb') || s.includes('enb')) return 'lte_1800';
+  if (s.includes('3g') || s.includes('umts') || s.includes('wcdma') || s.includes('nodeb')) return 'umts_2100';
+  if (s.includes('2g') || s.includes('gsm') || s.includes('bts')) return 'gsm_900';
+  if (s.includes('fh') || s.includes('micro') || s.includes('faisceau') || s.includes('18')) return 'microwave_18ghz';
   return undefined;
 }
 
 function inferTechFromNodeId(nodeId: string): TechPresetId {
   const s = nodeId.toUpperCase();
-  if (s.includes('DWDM') || s.includes('OPT') || s.includes('FIB')) return 'fiber_dwdm';
-  if (s.includes('GNB') || s.includes('5G') || s.includes('NR')) return 'nr_5g_3500';
-  if (s.includes('MMW') || s.includes('60G')) return 'mmwave_60ghz';
+  if (s.includes('MMW') || s.includes('60G') || /(^|[^A-Z])E-?BAND/.test(s)) return 'mmwave_60ghz';
+  if (s.includes('GNB') || s.includes('GNODEB') || s.includes('5G') || /(^|[^A-Z])NR([^A-Z]|$)/.test(s)) return 'nr_5g_3500';
+  if (s.includes('ENB') || s.includes('LTE') || s.includes('4G')) return 'lte_1800';
+  if (s.includes('NODEB') || s.includes('UMTS') || s.includes('3G')) return 'umts_2100';
+  if (s.includes('BTS') || s.includes('GSM') || s.includes('2G')) return 'gsm_900';
   return 'microwave_18ghz';
 }
 
@@ -234,7 +236,9 @@ export const MEASUREMENT_ALIASES = {
 const A: Record<keyof typeof MEASUREMENT_ALIASES, readonly string[]> = MEASUREMENT_ALIASES;
 
 function defaultNominalForTech(tech: TechPresetId) {
-  if (tech === 'fiber_dwdm') return { tx: 3, rx: -11, cap: 1000 };
+  if (tech === 'gsm_900') return { tx: 43, rx: -75, cap: 1 };
+  if (tech === 'umts_2100') return { tx: 43, rx: -80, cap: 42 };
+  if (tech === 'lte_1800') return { tx: 46, rx: -80, cap: 150 };
   if (tech === 'nr_5g_3500') return { tx: 43, rx: -72, cap: 1000 };
   if (tech === 'mmwave_60ghz') return { tx: 20, rx: -52, cap: 1000 };
   return { tx: 24, rx: -41, cap: 420 };
@@ -420,7 +424,7 @@ function parseSyslogLine(line: string, idx: number): EquipmentLogEntry | null {
   if (!kv.node_id && !kv.node && !kv.host && !kv.equipment) {
     const cleaned = remainder.replace(/\b[a-zA-Z_][a-zA-Z0-9_]*\s*[=:]\s*\S+/g, ' ');
     const nodeMatch = cleaned.match(
-      /\b((?:FH|DWDM|GNB|MMW|OPT|RTR|SW|BS|LTE|NODE|SITE|LINK)[-_][A-Z0-9]+(?:[-_][A-Z0-9]+)*|NODE_\d+)\b/i
+      /\b((?:FH|MW|GNB|ENB|NODEB|BTS|MMW|RTR|SW|BS|LTE|UMTS|GSM|NR|NODE|SITE|LINK|CELL)[-_][A-Z0-9]+(?:[-_][A-Z0-9]+)*|NODE_\d+)\b/i
     ) ?? cleaned.match(/\b([A-Z]{2,6}-\d{2,}[A-Z0-9-]*|[A-Z]{2,6}-[A-Z]{2,}-\d+)\b/);
     if (nodeMatch) kv.node_id = nodeMatch[1];
   }
@@ -493,9 +497,11 @@ export function detectLogOrigin(
   const techs = new Set(entries.map((e) => e.tech_type).filter(Boolean));
   const techLabels: string[] = [];
   if (techs.has('microwave_18ghz')) techLabels.push('FH');
-  if (techs.has('fiber_dwdm')) techLabels.push('DWDM');
-  if (techs.has('nr_5g_3500')) techLabels.push('5G NR');
   if (techs.has('mmwave_60ghz')) techLabels.push('mmWave');
+  if (techs.has('gsm_900')) techLabels.push('2G GSM');
+  if (techs.has('umts_2100')) techLabels.push('3G UMTS');
+  if (techs.has('lte_1800')) techLabels.push('4G LTE');
+  if (techs.has('nr_5g_3500')) techLabels.push('5G NR');
   const techSuffix = techLabels.length > 0 ? ` — ${techLabels.join(', ')}` : '';
 
   if (hasLepida) {
@@ -1102,7 +1108,7 @@ export function runLogTrainingAgent(options: {
   const origin: Agent1Result['origin'] =
     format === 'sample' ? 'sample_synthetic' : 'measured_log';
   const sourceName =
-    options.sourceName ?? 'sample_telecom_logs_fh_dwdm_5g.csv (jeu intégré)';
+    options.sourceName ?? 'sample_telecom_logs_radio.csv (jeu intégré)';
   const horizonMinutes = clip(Math.round(options.horizonMinutes ?? 60), 15, 180);
   const epochs = clip(Math.round(options.epochs ?? 28), 8, 80);
 

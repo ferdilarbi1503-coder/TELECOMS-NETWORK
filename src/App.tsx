@@ -14,6 +14,7 @@ import {
 } from './components/Agent1LogsView';
 import { Agent2TheoreticalView } from './components/Agent2TheoreticalView';
 import { Agent3AnomaliesView } from './components/Agent3AnomaliesView';
+import { DashboardPanel } from './components/DashboardPanel';
 import { FailurePredictionView } from './components/FailurePredictionView';
 import { FinalReportModal } from './components/FinalReportModal';
 import { EquipmentLogsModal } from './components/EquipmentLogsModal';
@@ -471,8 +472,11 @@ export default function App() {
             <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-4">
               <div className="max-w-4xl">
                 <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-                  PREDICTION &amp; DETECTION D&apos;ANOMALIE DES RESEAUX TELECOMS
+                  PREDICTION &amp; DETECTION D&apos;ANOMALIE DES SYSTEMES RADIO
                 </h1>
+                <p className="text-sm text-slate-600 mt-1">
+                  Faisceaux hertziens (FH, mmWave / E-band) et réseau d’accès radio 2G, 3G, 4G et 5G.
+                </p>
               </div>
               <div className="text-right">
                 <div className="text-xs text-slate-500">État global du réseau</div>
@@ -482,6 +486,11 @@ export default function App() {
                 </div>
               </div>
             </div>
+
+            <DashboardPanel
+              refreshKey={`${pipeline.agent1.source_name}|${pipeline.agent1.training.trained_at}|${pipeline.agent3.evaluated_at}|${excelImportCount}`}
+              onOpenPrediction={() => setActiveTab('prediction')}
+            />
 
             {/* 3-Agent Pipeline Architecture Cards */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5">

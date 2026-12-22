@@ -7,63 +7,17 @@ import type {
 } from '../../shared/types';
 import { ScientificLineChart } from './Charts';
 
+// Faisceaux hertziens first, then the radio access generations
 const PRESET_LABELS: Record<TechPresetId, string> = {
-  microwave_18ghz: 'Faisceau Hertzien 18 GHz',
-  fiber_dwdm: 'Fibre Optique DWDM 1550 nm',
-  nr_5g_3500: '5G NR Sub-6 (3,5 GHz)',
-  mmwave_60ghz: 'Backhaul mmWave 60 GHz',
+  microwave_18ghz: 'FH 18 GHz',
+  mmwave_60ghz: 'mmWave 60 GHz',
+  gsm_900: '2G GSM 900',
+  umts_2100: '3G UMTS 2100',
+  lte_1800: '4G LTE 1800',
+  nr_5g_3500: '5G NR 3,5 GHz',
 };
 
-const PRESET_DEFAULTS: Record<TechPresetId, Partial<TheoreticalParams>> = {
-  microwave_18ghz: {
-    tech_preset: 'microwave_18ghz',
-    frequency_ghz: 18,
-    distance_km: 10,
-    bandwidth_mhz: 56,
-    tx_power_dbm: 24,
-    tx_gain_dbi: 38,
-    rx_gain_dbi: 38,
-    rain_rate_mmh: 12,
-    rx_sensitivity_dbm: -64,
-    modulation: 256,
-  },
-  fiber_dwdm: {
-    tech_preset: 'fiber_dwdm',
-    frequency_ghz: 193100,
-    distance_km: 40,
-    bandwidth_mhz: 100,
-    tx_power_dbm: 3,
-    tx_gain_dbi: 0,
-    rx_gain_dbi: 0,
-    fiber_attenuation_db_per_km: 0.22,
-    rx_sensitivity_dbm: -24,
-    modulation: 64,
-  },
-  nr_5g_3500: {
-    tech_preset: 'nr_5g_3500',
-    frequency_ghz: 3.5,
-    distance_km: 1.6,
-    bandwidth_mhz: 100,
-    tx_power_dbm: 43,
-    tx_gain_dbi: 17,
-    rx_gain_dbi: 2,
-    rain_rate_mmh: 5,
-    rx_sensitivity_dbm: -88,
-    modulation: 256,
-  },
-  mmwave_60ghz: {
-    tech_preset: 'mmwave_60ghz',
-    frequency_ghz: 60,
-    distance_km: 1.0,
-    bandwidth_mhz: 200,
-    tx_power_dbm: 18,
-    tx_gain_dbi: 36,
-    rx_gain_dbi: 36,
-    rain_rate_mmh: 10,
-    rx_sensitivity_dbm: -66,
-    modulation: 64,
-  },
-};
+const isMicrowave = (t: TechPresetId) => t === 'microwave_18ghz' || t === 'mmwave_60ghz';
 
 export function Agent2TheoreticalView({
   agent2,
@@ -75,18 +29,34 @@ export function Agent2TheoreticalView({
   onSimulate: (params: TheoreticalParams) => Promise<void>;
 }) {
   const [params, setParams] = useState<TheoreticalParams>(agent2.active_params);
+  const [presets, setPresets] = useState<Partial<Record<TechPresetId, TheoreticalParams>>>({});
 
   useEffect(() => {
     setParams(agent2.active_params);
   }, [agent2.active_params]);
 
+  // The server's presets, so that both sides use the same reference values
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/agents/presets')
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((p: Partial<Record<TechPresetId, TheoreticalParams>>) => {
+        if (!cancelled) setPresets(p);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const sim = agent2.active_simulation;
-  const isFiber = params.tech_preset === 'fiber_dwdm';
+  const microwave = isMicrowave(params.tech_preset);
 
   const applyPreset = (preset: TechPresetId) => {
     const next: TheoreticalParams = {
       ...params,
-      ...PRESET_DEFAULTS[preset],
+      ...presets[preset],
+      utilization_rho: params.utilization_rho,
       tech_preset: preset,
     };
     setParams(next);
@@ -109,8 +79,11 @@ export function Agent2TheoreticalView({
           </h1>
           <p className="text-sm text-slate-600 mt-1">
             Origine : <span className="font-medium text-slate-900">Simulation théorique</span>{' '}
-            (distincte des mesures logs et des prédictions IA) — ITU-R P.525/P.838, Shannon-Hartley,
-            BER M-QAM (AWGN), file M/M/1 et blocage Erlang-B.
+            (distincte des mesures logs et des prédictions IA) —{' '}
+            {microwave
+              ? 'faisceau hertzien : ITU-R P.525 (espace libre), P.838 (pluie), P.676 (gaz), Vigants-Barnett'
+              : 'accès radio : 3GPP TR 38.901 UMa NLOS, masquage log-normal σ = 8 dB'}
+            , Shannon-Hartley, BER M-QAM (AWGN), file M/M/1 et blocage Erlang-B.
           </p>
         </div>
 
@@ -153,49 +126,30 @@ export function Agent2TheoreticalView({
               />
             </label>
 
-            {!isFiber ? (
-              <label className="space-y-1">
-                <span className="text-slate-600 block">Fréquence (GHz)</span>
-                <input
-                  type="number"
-                  step={0.5}
-                  min={0.4}
-                  value={params.frequency_ghz}
-                  onChange={(e) =>
-                    updateField('frequency_ghz', Math.max(0.4, Number(e.target.value) || 1))
-                  }
-                  className="w-full px-2.5 py-1.5 font-mono border border-slate-300 rounded-md"
-                />
-              </label>
-            ) : (
-              <label className="space-y-1">
-                <span className="text-slate-600 block">Atténuation (dB/km)</span>
-                <input
-                  type="number"
-                  step={0.02}
-                  min={0.1}
-                  max={2}
-                  value={params.fiber_attenuation_db_per_km}
-                  onChange={(e) =>
-                    updateField(
-                      'fiber_attenuation_db_per_km',
-                      Math.max(0.1, Number(e.target.value) || 0.22)
-                    )
-                  }
-                  className="w-full px-2.5 py-1.5 font-mono border border-slate-300 rounded-md"
-                />
-              </label>
-            )}
+            <label className="space-y-1">
+              <span className="text-slate-600 block">Fréquence (GHz)</span>
+              <input
+                type="number"
+                step={microwave ? 0.5 : 0.1}
+                min={0.4}
+                max={100}
+                value={params.frequency_ghz}
+                onChange={(e) =>
+                  updateField('frequency_ghz', Math.min(100, Math.max(0.4, Number(e.target.value) || 1)))
+                }
+                className="w-full px-2.5 py-1.5 font-mono border border-slate-300 rounded-md"
+              />
+            </label>
 
             <label className="space-y-1">
               <span className="text-slate-600 block">Bande passante (MHz)</span>
               <input
                 type="number"
-                step={5}
-                min={5}
+                step={params.bandwidth_mhz < 5 ? 0.1 : 5}
+                min={0.1}
                 value={params.bandwidth_mhz}
                 onChange={(e) =>
-                  updateField('bandwidth_mhz', Math.max(1, Number(e.target.value) || 20))
+                  updateField('bandwidth_mhz', Math.max(0.1, Number(e.target.value) || 20))
                 }
                 className="w-full px-2.5 py-1.5 font-mono border border-slate-300 rounded-md"
               />
@@ -246,7 +200,7 @@ export function Agent2TheoreticalView({
               />
             </label>
 
-            {!isFiber && (
+            {microwave && (
               <label className="space-y-1">
                 <span className="text-slate-600 block">Pluie (mm/h)</span>
                 <input

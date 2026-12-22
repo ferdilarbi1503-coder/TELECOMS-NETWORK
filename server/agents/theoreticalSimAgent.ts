@@ -8,6 +8,7 @@ import type {
   TheoreticalParams,
 } from '../../shared/types.js';
 import { clip } from '../rng.js';
+import { systemOf } from './equipmentDetection.js';
 
 export const TECH_PRESETS: Record<TechPresetId, TheoreticalParams> = {
   microwave_18ghz: {
@@ -23,7 +24,6 @@ export const TECH_PRESETS: Record<TechPresetId, TheoreticalParams> = {
     misc_loss_db: 1.5,
     noise_figure_db: 6,
     rain_rate_mmh: 12,
-    fiber_attenuation_db_per_km: 0,
     modulation: 256,
     rx_sensitivity_dbm: -64,
     spectral_efficiency_overhead: 0.78,
@@ -31,31 +31,74 @@ export const TECH_PRESETS: Record<TechPresetId, TheoreticalParams> = {
     packet_size_bytes: 1500,
     num_channels: 8,
   },
-  fiber_dwdm: {
-    tech_preset: 'fiber_dwdm',
-    frequency_ghz: 193100, // 1550 nm C-band
-    distance_km: 40,
-    bandwidth_mhz: 100,
-    tx_power_dbm: 3,
-    tx_gain_dbi: 0,
+  gsm_900: {
+    // 2G macro cell, downlink to a handset at the cell edge (GMSK modelled as a 4-point constellation)
+    tech_preset: 'gsm_900',
+    frequency_ghz: 0.9,
+    distance_km: 3,
+    bandwidth_mhz: 0.2,
+    tx_power_dbm: 43,
+    tx_gain_dbi: 17,
     rx_gain_dbi: 0,
-    tx_loss_db: 1.2,
-    rx_loss_db: 1.2,
-    misc_loss_db: 1.0,
-    noise_figure_db: 5.5,
+    tx_loss_db: 2,
+    rx_loss_db: 0,
+    misc_loss_db: 3,
+    noise_figure_db: 8,
     rain_rate_mmh: 0,
-    fiber_attenuation_db_per_km: 0.22,
-    modulation: 64,
-    rx_sensitivity_dbm: -24,
-    spectral_efficiency_overhead: 0.88,
-    utilization_rho: 0.52,
+    modulation: 4,
+    rx_sensitivity_dbm: -102, // 3GPP TS 45.005 reference sensitivity of a mobile station
+    spectral_efficiency_overhead: 0.5,
+    utilization_rho: 0.6,
     packet_size_bytes: 1500,
-    num_channels: 16,
+    num_channels: 8,
+  },
+  umts_2100: {
+    // 3G macro cell (HSPA), downlink to a mid-cell user; QPSK keeps the uncoded BER below 1e-6
+    tech_preset: 'umts_2100',
+    frequency_ghz: 2.1,
+    distance_km: 1,
+    bandwidth_mhz: 5,
+    tx_power_dbm: 43,
+    tx_gain_dbi: 18,
+    rx_gain_dbi: 0,
+    tx_loss_db: 2,
+    rx_loss_db: 0,
+    misc_loss_db: 3,
+    noise_figure_db: 8,
+    rain_rate_mmh: 0,
+    modulation: 4,
+    rx_sensitivity_dbm: -106.7, // 3GPP TS 25.101 UE reference sensitivity (band I)
+    spectral_efficiency_overhead: 0.6,
+    utilization_rho: 0.6,
+    packet_size_bytes: 1500,
+    num_channels: 4,
+  },
+  lte_1800: {
+    // 4G macro cell, 20 MHz, downlink to a mid-cell user (16-QAM supported by the SNR)
+    tech_preset: 'lte_1800',
+    frequency_ghz: 1.8,
+    distance_km: 0.8,
+    bandwidth_mhz: 20,
+    tx_power_dbm: 46,
+    tx_gain_dbi: 18,
+    rx_gain_dbi: 0,
+    tx_loss_db: 2,
+    rx_loss_db: 0,
+    misc_loss_db: 3,
+    noise_figure_db: 7,
+    rain_rate_mmh: 0,
+    modulation: 16,
+    rx_sensitivity_dbm: -94, // 3GPP TS 36.101 reference sensitivity, 20 MHz (band 3)
+    spectral_efficiency_overhead: 0.75,
+    utilization_rho: 0.6,
+    packet_size_bytes: 1500,
+    num_channels: 6,
   },
   nr_5g_3500: {
+    // 5G NR macro cell, 100 MHz, downlink to a mid-cell user (16-QAM supported by the SNR)
     tech_preset: 'nr_5g_3500',
     frequency_ghz: 3.5,
-    distance_km: 1.6,
+    distance_km: 0.3,
     bandwidth_mhz: 100,
     tx_power_dbm: 43,
     tx_gain_dbi: 17,
@@ -65,8 +108,7 @@ export const TECH_PRESETS: Record<TechPresetId, TheoreticalParams> = {
     misc_loss_db: 3.0,
     noise_figure_db: 7,
     rain_rate_mmh: 5,
-    fiber_attenuation_db_per_km: 0,
-    modulation: 256,
+    modulation: 16,
     rx_sensitivity_dbm: -88,
     spectral_efficiency_overhead: 0.75,
     utilization_rho: 0.65,
@@ -86,7 +128,6 @@ export const TECH_PRESETS: Record<TechPresetId, TheoreticalParams> = {
     misc_loss_db: 2.0,
     noise_figure_db: 7,
     rain_rate_mmh: 8,
-    fiber_attenuation_db_per_km: 0,
     modulation: 64,
     rx_sensitivity_dbm: -66,
     spectral_efficiency_overhead: 0.74,
@@ -180,25 +221,26 @@ export function computeTheoreticalLink(
   params: TheoreticalParams,
   meta?: { inferredParameters?: string[]; missingParameters?: string[] }
 ): TheoreticalNodeResult {
-  const isFiber = params.tech_preset === 'fiber_dwdm';
+  // Base stations: cell-edge downlink with a cellular path-loss model; microwave links: free space + rain
+  const isAccess = systemOf(params.tech_preset) === 'acces_radio';
   const distKm = Math.max(0.05, params.distance_km);
-  const bwMhz = Math.max(1, params.bandwidth_mhz);
+  // A GSM carrier is 0.2 MHz wide
+  const bwMhz = Math.max(0.1, params.bandwidth_mhz);
   const bwHz = bwMhz * 1e6;
   const kBitsPerSymbol = Math.log2(params.modulation);
 
   let fsplDb = 0;
   let extraLossDb = 0;
 
-  if (isFiber) {
-    fsplDb = 0;
-    const splicesAndConnectors = 1.5; // typical ODF + splice budget
-    extraLossDb = distKm * params.fiber_attenuation_db_per_km + splicesAndConnectors;
+  if (isAccess) {
+    // 3GPP TR 38.901 UMa NLOS, user terminal at 1.5 m: PL = 13.54 + 39.08·log10(d_m) + 20·log10(f_GHz)
+    fsplDb = 13.54 + 39.08 * Math.log10(Math.max(distKm * 1000, 10)) + 20 * Math.log10(Math.max(params.frequency_ghz, 0.5));
   } else {
     fsplDb = 92.45 + 20 * Math.log10(distKm) + 20 * Math.log10(Math.max(params.frequency_ghz, 0.1));
-    const gammaRain = rainSpecificLossDbPerKm(params.frequency_ghz, params.rain_rate_mmh);
-    const gammaAtm = atmosphericLossDbPerKm(params.frequency_ghz);
-    extraLossDb = (gammaRain + gammaAtm) * distKm;
   }
+  const gammaRain = rainSpecificLossDbPerKm(params.frequency_ghz, params.rain_rate_mmh);
+  const gammaAtm = atmosphericLossDbPerKm(params.frequency_ghz);
+  extraLossDb = (gammaRain + gammaAtm) * distKm;
 
   const totalPathLossDb =
     params.tx_loss_db + params.rx_loss_db + params.misc_loss_db + fsplDb + extraLossDb;
@@ -208,13 +250,8 @@ export function computeTheoreticalLink(
 
   const fadeMarginDb = theoreticalRxDbm - params.rx_sensitivity_dbm;
 
-  // Optical DWDM: OSNR referenced to a standard 0.1 nm (12.5 GHz) ITU-T G.694.1 window
-  // against an equivalent multi-span EDFA ASE floor (-43.0 dBm/0.1nm + NF).
-  // RF/Microwave/5G: thermal noise floor at T0 = 290 K (kB*T0 = -173.98 dBm/Hz).
-  const opticalRefBwGhz = 12.5;
-  const noiseFloorDbm = isFiber
-    ? -43.0 + params.noise_figure_db
-    : -174 + 10 * Math.log10(bwHz) + params.noise_figure_db;
+  // Thermal noise floor at T0 = 290 K (kB*T0 = -173.98 dBm/Hz)
+  const noiseFloorDbm = -174 + 10 * Math.log10(bwHz) + params.noise_figure_db;
 
   const theoreticalSnrDb = theoreticalRxDbm - noiseFloorDbm;
   const snrLin = Math.pow(10, theoreticalSnrDb / 10);
@@ -232,7 +269,7 @@ export function computeTheoreticalLink(
   const theoreticalBer = computeMQamBer(ebN0Db, params.modulation);
 
   // Delay: Propagation + M/M/1 queueing delay (bits / (Mbps * 1000) = ms)
-  const speedMetersPerMs = isFiber ? 200_000 : 299_792;
+  const speedMetersPerMs = 299_792;
   const propDelayMs = (distKm * 1000) / speedMetersPerMs;
   const saturationWarning = params.utilization_rho >= 0.985;
   const rho = clip(params.utilization_rho, 0.01, 0.985);
@@ -244,17 +281,20 @@ export function computeTheoreticalLink(
   const offeredTraffic = params.num_channels * rho;
   const blockingProb = erlangB(offeredTraffic, params.num_channels);
 
-  // Availability estimate using fade margin (Vigants-Barnett simplified)
-  const outageProb = isFiber
-    ? blockingProb * 0.01 + (fadeMarginDb < 3 ? 0.02 : 0.0001)
+  // Microwave: fade-margin outage (Vigants-Barnett simplified).
+  // Base station: cell-edge coverage with log-normal shadowing, σ = 8 dB: P_out = Q(M / σ).
+  const SHADOWING_DB = 8;
+  const outageProb = isAccess
+    ? clip(0.5 * erfc(fadeMarginDb / (SHADOWING_DB * Math.SQRT2)), 0, 0.5)
     : Math.min(0.5, 0.05 * Math.pow(10, -fadeMarginDb / 10));
   const availabilityPct = clip((1 - outageProb) * 100, 50, 99.9999);
 
   const assumptions: string[] = [
-    isFiber
-      ? `Canal optique DWDM modélisé sur fibre G.652 (α=${params.fiber_attenuation_db_per_km} dB/km, épissures/ODF = 1,5 dB fixes) avec plancher ASE équivalent sur fenêtre de référence 0,1 nm (${opticalRefBwGhz} GHz).`
-      : `Bruit thermique calculé à T₀ = 290 K (N₀ = −174 dBm/Hz + NF) avec pertes pluie ITU-R P.838 et gaz ITU-R P.676 simplifiées.`,
-    'Capacité de Shannon-Hartley SISO idéale en canal AWGN (sans gain MIMO spatial, sans polarisation duale DWDM).',
+    isAccess
+      ? `Station de base : liaison descendante vers un terminal de référence à d = ${distKm} km, affaiblissement 3GPP TR 38.901 UMa NLOS (h_UT = 1,5 m), disponibilité = couverture avec masquage log-normal σ = ${SHADOWING_DB} dB.`
+      : 'Faisceau hertzien : espace libre ITU-R P.525, pertes pluie ITU-R P.838 et gaz ITU-R P.676 simplifiées, disponibilité Vigants-Barnett simplifiée.',
+    'Bruit thermique calculé à T₀ = 290 K (N₀ = −174 dBm/Hz + NF).',
+    'Capacité de Shannon-Hartley SISO idéale en canal AWGN (sans gain MIMO spatial).',
     `Taux d’erreur binaire ${params.modulation}-QAM calculé en canal AWGN pur (sans fading sélectif ni gain FEC).`,
     'Hypothèse Nyquist (Rs ≈ B) pour la conversion SNR → Eb/N0.',
     'Latence modélisée par file M/M/1 (arrivées Poisson, taille de paquet fixe) et trafic Erlang-B estimé à A = N_canaux × ρ.',
@@ -271,11 +311,14 @@ export function computeTheoreticalLink(
       status: 'ok',
       detail: 'P_rx [dBm] = P_tx [dBm] + G_tx [dBi] + G_rx [dBi] − L_tot [dB] : cohérent.',
     },
-    isFiber
+    isAccess
       ? {
-          name: 'OSNR optique (fenêtre 0,1 nm / 12,5 GHz)',
-          status: 'warning',
-          detail: `OSNR évalué dans la référence ITU-T ${opticalRefBwGhz} GHz alors que la bande utile électrique saisie est ${bwMhz} MHz (modèle équivalent, non spécifique à un plan EDFA réel).`,
+          name: 'Affaiblissement 38.901 & bruit thermique (m, GHz, Hz)',
+          status: distKm > 5 ? 'warning' : 'ok',
+          detail:
+            distKm > 5
+              ? `Distance ${distKm} km au-delà du domaine de validité UMa (10 m à 5 km) : résultat extrapolé.`
+              : `PL = 13,54 + 39,08·log10(d_m) + 20·log10(f_GHz) ; N = −174 + 10·log10(${bwHz.toExponential(1)} Hz) + NF.`,
         }
       : {
           name: 'FSPL & Bruit thermique (km, GHz, Hz)',
@@ -297,15 +340,15 @@ export function computeTheoreticalLink(
   ];
 
   const formulas: FormulaDerivation[] = [
-    isFiber
+    isAccess
       ? {
           id: 'path_loss',
-          label: 'Affaiblissement Fibre Optique (ITU-T G.652)',
-          formula: 'L_fibre = α · d + L_épissures + L_connecteurs',
-          substitution: `${params.fiber_attenuation_db_per_km.toFixed(2)} × ${distKm.toFixed(1)} + 1.50`,
-          result: extraLossDb.toFixed(2),
+          label: 'Affaiblissement de propagation — 3GPP TR 38.901 UMa NLOS',
+          formula: 'PL = 13.54 + 39.08·log10(d_m) + 20·log10(f_GHz)',
+          substitution: `13.54 + 39.08·log10(${(distKm * 1000).toFixed(0)}) + 20·log10(${params.frequency_ghz.toFixed(2)})`,
+          result: fsplDb.toFixed(2),
           unit: 'dB',
-          note: 'Atténuation linéique en bande C (1550 nm) incluant 1,5 dB de raccordements.',
+          note: `Macro-cellule urbaine, terminal à 1,5 m, sans visibilité directe. Pertes pluie/gaz : ${extraLossDb.toFixed(2)} dB.`,
         }
       : {
           id: 'fspl',
@@ -327,18 +370,12 @@ export function computeTheoreticalLink(
     },
     {
       id: 'snr',
-      label: isFiber
-        ? 'OSNR optique équivalent (réf. 0,1 nm)'
-        : 'Rapport Signal sur Bruit théorique (SNR)',
-      formula: isFiber
-        ? 'OSNR_0.1nm = P_rx − (N_ASE_0.1nm + NF)'
-        : 'SNR = P_rx − (−174 + 10·log10(B_Hz) + NF)',
+      label: 'Rapport Signal sur Bruit théorique (SNR)',
+      formula: 'SNR = P_rx − (−174 + 10·log10(B_Hz) + NF)',
       substitution: `${theoreticalRxDbm.toFixed(2)} − (${noiseFloorDbm.toFixed(2)})`,
       result: theoreticalSnrDb.toFixed(2),
       unit: 'dB',
-      note: isFiber
-        ? `Plancher ASE équivalent (−43,0 dBm/0,1 nm + NF ${params.noise_figure_db.toFixed(1)} dB) sur fenêtre ${opticalRefBwGhz} GHz.`
-        : `Bruit thermique à T₀=290 K sur B = ${bwMhz.toFixed(0)} MHz (${bwHz.toExponential(1)} Hz), NF = ${params.noise_figure_db.toFixed(1)} dB.`,
+      note: `Bruit thermique à T₀=290 K sur B = ${bwMhz.toFixed(0)} MHz (${bwHz.toExponential(1)} Hz), NF = ${params.noise_figure_db.toFixed(1)} dB.`,
     },
     {
       id: 'shannon',
@@ -375,7 +412,7 @@ export function computeTheoreticalLink(
     tech_preset: params.tech_preset,
     params,
     fspl_db: Number(fsplDb.toFixed(2)),
-    rain_or_fiber_loss_db: Number(extraLossDb.toFixed(2)),
+    rain_loss_db: Number(extraLossDb.toFixed(2)),
     total_path_loss_db: Number(totalPathLossDb.toFixed(2)),
     expected_tx_dbm: Number(params.tx_power_dbm.toFixed(2)),
     theoretical_rx_dbm: Number(theoreticalRxDbm.toFixed(2)),
@@ -446,7 +483,15 @@ export function runTheoreticalSimAgent(
     }
   );
 
-  const maxDist = activeParams.tech_preset === 'fiber_dwdm' ? 120 : activeParams.tech_preset === 'microwave_18ghz' ? 28 : 4;
+  const MAX_DIST_KM: Record<TechPresetId, number> = {
+    microwave_18ghz: 28,
+    mmwave_60ghz: 4,
+    gsm_900: 8,
+    umts_2100: 5,
+    lte_1800: 5,
+    nr_5g_3500: 2,
+  };
+  const maxDist = MAX_DIST_KM[activeParams.tech_preset] ?? 5;
   const rxDistCurve = Array.from({ length: 15 }, (_, i) => {
     const d = Number((((i + 1) / 15) * maxDist).toFixed(2));
     const s = computeTheoreticalLink('DIST', { ...activeParams, distance_km: d });

@@ -10,10 +10,27 @@ import type {
 
 const TECH_LABELS: Record<TechPresetId, string> = {
   microwave_18ghz: 'Faisceau hertzien',
-  fiber_dwdm: 'Fibre / DWDM',
-  nr_5g_3500: '5G NR',
-  mmwave_60ghz: 'mmWave',
+  mmwave_60ghz: 'FH mmWave / E-band',
+  gsm_900: 'Accès radio 2G (GSM)',
+  umts_2100: 'Accès radio 3G (UMTS)',
+  lte_1800: 'Accès radio 4G (LTE)',
+  nr_5g_3500: 'Accès radio 5G NR',
 };
+
+function TechCell({ e }: { e: DetectedEquipment }) {
+  if (e.out_of_scope) {
+    return (
+      <span className="text-slate-500" title="Exclu de l’analyse : l’application supervise uniquement les systèmes radio">
+        <span className="px-1 py-px mr-1 rounded border border-slate-300 text-[10px] uppercase tracking-wide">hors périmètre</span>
+        {e.out_of_scope}
+      </span>
+    );
+  }
+  if (e.tech_type) return <>{TECH_LABELS[e.tech_type]}</>;
+  if (e.system === 'acces_radio') return <>Accès radio (génération indéterminée)</>;
+  if (e.system === 'faisceau_hertzien') return <>Faisceau hertzien</>;
+  return <span className="text-slate-400">non identifiée</span>;
+}
 
 const SEVERITY_STYLE: Record<AlarmSeverity, { label: string; className: string }> = {
   critical: { label: 'Critique', className: 'text-red-700 font-semibold' },
@@ -64,7 +81,8 @@ export function DetectionPanel({ refreshKey }: { refreshKey: string }) {
   }
   if (!inventory || !alarms) return null;
 
-  const identified = inventory.equipment.filter((e) => e.vendor || e.tech_type).length;
+  const outOfScope = inventory.equipment.filter((e) => e.out_of_scope).length;
+  const identified = inventory.equipment.filter((e) => !e.out_of_scope && (e.vendor || e.tech_type || e.system)).length;
 
   return (
     <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-4 text-xs">
@@ -75,7 +93,12 @@ export function DetectionPanel({ refreshKey }: { refreshKey: string }) {
         </h2>
         <span className="text-slate-600">
           <span className="font-mono">{inventory.equipment.length}</span> équipement(s) ·{' '}
-          <span className="font-mono">{identified}</span> identifié(s) ·{' '}
+          <span className="font-mono">{identified}</span> radio identifié(s) ·{' '}
+          {outOfScope > 0 && (
+            <>
+              <span className="font-mono">{outOfScope}</span> hors périmètre (exclus de l’analyse) ·{' '}
+            </>
+          )}
           <span className="font-mono">{alarms.total}</span> alarme(s), dont{' '}
           <span className="font-mono">{alarms.active}</span> active(s)
         </span>
@@ -104,20 +127,14 @@ export function DetectionPanel({ refreshKey }: { refreshKey: string }) {
               <Fragment key={e.node_id}>
                 <tr
                   onClick={() => setExpanded(expanded === e.node_id ? null : e.node_id)}
-                  className="border-b border-slate-100 hover:bg-slate-50 cursor-pointer"
+                  className={`border-b border-slate-100 hover:bg-slate-50 cursor-pointer ${e.out_of_scope ? 'opacity-70' : ''}`}
                   aria-expanded={expanded === e.node_id}
                 >
                   <td className="py-1.5 pr-3 font-mono text-slate-900">{e.node_id}</td>
                   <td className="py-1.5 pr-3">{e.vendor ?? <span className="text-slate-400">non identifié</span>}</td>
                   <td className="py-1.5 pr-3">{e.model ?? <span className="text-slate-400">—</span>}</td>
                   <td className="py-1.5 pr-3">
-                    {e.tech_type ? (
-                      TECH_LABELS[e.tech_type]
-                    ) : e.network_function ? (
-                      `Cœur de réseau (${e.network_function})`
-                    ) : (
-                      <span className="text-slate-400">non identifiée</span>
-                    )}
+                    <TechCell e={e} />
                   </td>
                   <td className={`py-1.5 pr-3 ${CONFIDENCE_STYLE[e.confidence]}`}>{e.confidence}</td>
                   <td className="py-1.5 pr-3 text-right font-mono">
@@ -156,7 +173,9 @@ export function DetectionPanel({ refreshKey }: { refreshKey: string }) {
       {alarms.total > 0 && (
         <div className="border-t border-slate-200 pt-3 space-y-2">
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-600">
-            <span className="font-semibold text-slate-900">Alarmes importées</span>
+            <span className="font-semibold text-slate-900">
+              {alarms.source_note ? 'Alarmes dérivées des mesures' : 'Alarmes importées'}
+            </span>
             {(Object.keys(SEVERITY_STYLE) as AlarmSeverity[]).map((s) => (
               <span key={s}>
                 <span className={SEVERITY_STYLE[s].className}>{SEVERITY_STYLE[s].label}</span> :{' '}
@@ -164,6 +183,7 @@ export function DetectionPanel({ refreshKey }: { refreshKey: string }) {
               </span>
             ))}
           </div>
+          {alarms.source_note && <p className="text-[11px] text-amber-800">{alarms.source_note}</p>}
           <div className="overflow-x-auto max-h-64 overflow-y-auto">
             <table className="w-full text-left text-[11px]">
               <thead className="text-slate-500 border-b border-slate-200 sticky top-0 bg-white">

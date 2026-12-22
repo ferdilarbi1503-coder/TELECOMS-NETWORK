@@ -16,7 +16,13 @@ import {
   parseValueWithUnit,
   pickField,
 } from './logTrainingAgent.js';
-import { detectEquipment, nodeKey, type NodeObservation } from './equipmentDetection.js';
+import {
+  detectEquipment,
+  nodeKey,
+  outOfScopeKeys,
+  restrictToRadio,
+  type NodeObservation,
+} from './equipmentDetection.js';
 
 /**
  * Excel workbook import (.xlsx, .xlsm, .xls, .ods).
@@ -34,8 +40,8 @@ const HEADER_SEARCH_ROWS = 10;
 
 export class ExcelImportError extends Error {}
 
-// Chinese aliases follow the column names of China Mobile / Huawei northbound exports
-// (e.g. Zenodo record 7003755): 告警标题 alarm title, 告警级别 alarm level, 网元名称 NE name…
+// Chinese aliases follow the column names of China Mobile / Huawei northbound (U2000/U2020)
+// exports: 告警标题 alarm title, 告警级别 alarm level, 网元名称 NE name…
 const ALARM_ALIASES = {
   node_id: [
     ...MEASUREMENT_ALIASES.node_id,
@@ -60,7 +66,8 @@ const ALARM_ALIASES = {
     '告警发生时间', '发生时间', '首次发生时间', '告警时间', ...MEASUREMENT_ALIASES.timestamp,
   ],
   cleared_at: [
-    'clearedtime', 'clearedat', 'cleartime', 'clearedon', 'endtime', 'fin', 'datefin', 'recoverytime', 'restoretime', 'retablissement', 'dateretablissement',
+    'clearedtime', 'clearedat', 'cleartime', 'clearedon', 'clearancetime', 'endtime', 'fin', 'datefin', 'datedefin', 'recoverytime', 'restoretime', 'retablissement', 'dateretablissement',
+    'levee', 'datelevee', 'heurelevee', 'datecloture',
     '告警清除时间', '清除时间', '恢复时间', '告警恢复时间',
   ],
   state: ['state', 'status', 'etat', 'statut', 'alarmstatus', 'clearancestate', 'clearstate', '告警状态', '清除状态'],
@@ -70,10 +77,14 @@ const INVENTORY_ALIASES = {
   node_id: ALARM_ALIASES.node_id,
   vendor: ['vendor', 'fabricant', 'constructeur', 'manufacturer', 'marque', 'brand', 'editeur', '设备厂家', '厂家', '厂商', '设备厂商', '生产厂家'],
   model: [
-    'model', 'modele', 'equipmenttype', 'netype', 'typeequipement', 'typene', 'productname', 'produit', 'hardware', 'hardwaretype', 'boardtype',
+    'model', 'modele', 'productname', 'produit', 'hardware', 'hardwaretype', 'boardtype',
     '网元型号', '设备型号', '型号',
   ],
-  ne_type: ['nefunction', 'networkfunction', 'nftype', 'fonctionreseau', 'elementtype', '网元类型'],
+  // Kind of element (eNodeB, BTS, faisceau hertzien, SMF…), as opposed to the product model
+  ne_type: [
+    'nefunction', 'networkfunction', 'nftype', 'fonctionreseau', 'elementtype',
+    'equipmenttype', 'netype', 'typeequipement', 'typene', '网元类型',
+  ],
   sys_descr: ['sysdescr', 'systemdescription', 'sysdescription'],
   sys_object_id: ['sysobjectid', 'objectid', 'oid', 'sysoid'],
   ip_address: ['ip', 'ipaddress', 'adresseip', 'managementip', 'mgmtip', 'neip', 'ipadmin', 'snmpip', '设备ip', 'ip地址', '管理ip', '网元ip'],
@@ -683,7 +694,7 @@ export function ingestExcelWorkbook(buffer: Buffer, fileName: string): ExcelInge
   const inventorySheets = sheets.filter((s) => s.detection.kind === 'inventory');
   const kpiSheets = sheets.filter((s) => s.detection.kind === 'kpi');
 
-  const alarms = dedupeAlarms(alarmSheets.flatMap((s) => parseAlarms(s, warnings)), warnings);
+  const allAlarms = dedupeAlarms(alarmSheets.flatMap((s) => parseAlarms(s, warnings)), warnings);
 
   const observations: NodeObservation[] = [];
   for (const s of [...measurementSheets, ...inventorySheets, ...alarmSheets]) {
@@ -699,7 +710,9 @@ export function ingestExcelWorkbook(buffer: Buffer, fileName: string): ExcelInge
     kpiPerNode.set(nodeKey(k.node_id), o);
   }
   observations.push(...kpiPerNode.values());
-  const equipment = detectEquipment(observations, alarms);
+  const equipment = detectEquipment(observations, allAlarms);
+  const outKeys = outOfScopeKeys(equipment);
+  const alarms = allAlarms.filter((a) => !outKeys.has(nodeKey(a.node_id)));
 
   // Technology found from the inventory, model or frequency fills rows without a technology column
   const detectedTech = new Map<string, string>();
@@ -725,6 +738,10 @@ export function ingestExcelWorkbook(buffer: Buffer, fileName: string): ExcelInge
     });
   }
   if (truncated) warnings.push(`Import limité aux ${MAX_MEASUREMENT_ROWS} premières mesures.`);
+  const scoped = restrictToRadio(equipment, entries, allAlarms);
+  entries.splice(0, entries.length, ...scoped.entries);
+  for (let i = kpis.length - 1; i >= 0; i--) if (outKeys.has(nodeKey(kpis[i].node_id))) kpis.splice(i, 1);
+  if (scoped.warning) warnings.push(scoped.warning);
   if (skippedRows) warnings.push(`${skippedRows} ligne(s) de mesure sans identifiant d’équipement ignorée(s).`);
 
   const usesDates = sheets.some(

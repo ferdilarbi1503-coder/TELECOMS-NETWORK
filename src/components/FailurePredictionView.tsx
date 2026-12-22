@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from 'react';
 import { AlertTriangle, Info, TrendingUp } from 'lucide-react';
 import type { FailureClassMetrics, FailureFactor, FailurePredictionResponse, FailureRiskNode } from '../../shared/types';
 
-const HORIZONS = [3, 6, 12, 24, 48] as const;
+const HORIZONS = [1, 3, 6, 12, 24, 48] as const;
 
 const LEVEL_STYLE: Record<NonNullable<FailureRiskNode['level']>, string> = {
   élevé: 'text-red-700 font-semibold',
@@ -34,7 +34,7 @@ function MetricsRow({ label, m, hint }: { label: string; m: FailureClassMetrics;
 
 /** Failure risk per equipment, learned from the alarm history, with its evaluation. */
 export function FailurePredictionView({ refreshKey }: { refreshKey: string }) {
-  const [horizon, setHorizon] = useState<number>(24);
+  const [horizon, setHorizon] = useState<number>(6);
   const [result, setResult] = useState<FailurePredictionResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);

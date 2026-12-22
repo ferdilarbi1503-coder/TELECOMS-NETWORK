@@ -1,10 +1,15 @@
 export type Priority = 'critical' | 'high' | 'medium' | 'low';
 export type HealthLevel = 'normal' | 'risk' | 'critique';
+/** Radio technologies supervised: microwave links and the 2G-5G radio access network. */
 export type TechPresetId =
   | 'microwave_18ghz'
-  | 'fiber_dwdm'
-  | 'nr_5g_3500'
-  | 'mmwave_60ghz';
+  | 'mmwave_60ghz'
+  | 'gsm_900'
+  | 'umts_2100'
+  | 'lte_1800'
+  | 'nr_5g_3500';
+/** Microwave transmission links, or base stations of the radio access network. */
+export type RadioSystem = 'faisceau_hertzien' | 'acces_radio';
 export type ModulationOrder = 4 | 16 | 64 | 256 | 1024;
 
 export interface HealthResponse {
@@ -161,7 +166,6 @@ export interface TheoreticalParams {
   misc_loss_db: number;
   noise_figure_db: number;
   rain_rate_mmh: number;
-  fiber_attenuation_db_per_km: number;
   modulation: ModulationOrder;
   rx_sensitivity_dbm: number;
   spectral_efficiency_overhead: number; // 0..1 practical MCS factor
@@ -192,7 +196,7 @@ export interface TheoreticalNodeResult {
   tech_preset: TechPresetId;
   params: TheoreticalParams;
   fspl_db: number;
-  rain_or_fiber_loss_db: number;
+  rain_loss_db: number;
   total_path_loss_db: number;
   expected_tx_dbm: number;
   theoretical_rx_dbm: number;
@@ -350,11 +354,13 @@ export interface DetectedEquipment {
   node_id: string;
   vendor: string | null;
   model: string | null;
+  /** Microwave link or base station; known even when the generation is not (multi-RAT hardware). */
+  system: RadioSystem | null;
   tech_type: TechPresetId | null;
   /** Which clue gave the technology; 'nom' (equipment name) is only a weak hint. */
   tech_source: 'colonne' | 'modèle' | 'fréquence' | 'nom' | null;
-  /** Core-network function (SMF, AMF, MME…) when the node is not a radio or transport link. */
-  network_function: string | null;
+  /** Why the equipment is not a radio system (core network, optical transport, IP router), or null. */
+  out_of_scope: string | null;
   ip_address: string | null;
   /** Each clue used, in plain words (e.g. "sysObjectID 1.3.6.1.4.1.2011 → Huawei"). */
   detection_basis: string[];
@@ -408,7 +414,10 @@ export type FailureFeatureId =
   | 'service_affecting_6h'
   | 'distinct_codes_24h'
   | 'active_alarms'
-  | 'hours_since_major';
+  | 'hours_since_major'
+  | 'network_major_1h'
+  | 'network_major_6h'
+  | 'network_minor_1h';
 
 export interface FailureClassMetrics {
   samples: number;
@@ -493,6 +502,63 @@ export interface FailurePredictionResponse {
 }
 
 // ===========================================================================
+// Dashboard and maintenance report
+// ===========================================================================
+
+/** Alarms raised in one time bin, by severity (warning and info together as "other"). */
+export interface AlarmTimelineBin {
+  start: string;
+  critical: number;
+  major: number;
+  minor: number;
+  other: number;
+}
+
+export interface DashboardTopEquipment {
+  node_id: string;
+  alarms: number;
+  active_alarms: number;
+  major_alarms: number;
+}
+
+export interface DashboardResponse {
+  generated_at: string;
+  source_name: string;
+  equipment: {
+    total: number;
+    identified: number;
+    /** Count per radio technology, or "Hors périmètre radio (…)" / "non identifiée". */
+    by_kind: { kind: string; count: number }[];
+  };
+  alarms: {
+    /** Where the alarms come from when they are not an NMS export (e.g. derived from measurements). */
+    source_note: string | null;
+    total: number;
+    active: number;
+    active_service_affecting: number;
+    by_severity: Record<AlarmSeverity, number>;
+    active_by_severity: Record<AlarmSeverity, number>;
+    timeline_bin: 'heure' | 'jour';
+    /** The most recent bins of the history (at most 60). */
+    timeline: AlarmTimelineBin[];
+    top_equipment: DashboardTopEquipment[];
+  };
+  health: Agent3Result['counts'] & { global_status: HealthLevel };
+  prediction: {
+    status: FailurePredictionResponse['status'];
+    horizon_h: number;
+    predicted_at: string;
+    high_risk: number;
+    scored: number;
+    f1: number | null;
+    auc: number | null;
+    baseline_f1: number | null;
+    reliable: boolean | null;
+    top_risk: FailureRiskNode[];
+  };
+}
+
+// ===========================================================================
 // SNMP collection (polling + trap receiver)
 // ===========================================================================
 
@@ -560,6 +626,8 @@ export interface EquipmentInventoryResponse {
 
 export interface AlarmsResponse {
   source_name: string;
+  /** Where the alarms come from when they are not an NMS export (e.g. derived from measurements). */
+  source_note: string | null;
   total: number;
   active: number;
   by_severity: Record<AlarmSeverity, number>;

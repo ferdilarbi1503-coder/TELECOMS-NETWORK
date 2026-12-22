@@ -15,7 +15,7 @@ import {
   DEFAULT_ANOMALY_THRESHOLDS,
   runAnomalyDetectionAgent,
 } from '../server/agents/anomalyDetectionAgent.js';
-import { generateSampleEquipmentLogs } from '../server/agents/sampleLogs.js';
+import { DEFAULT_SAMPLE_PROFILES, generateSampleEquipmentLogs } from '../server/agents/sampleLogs.js';
 import {
   buildStreamEntriesFromLogs,
   classifyConnector,
@@ -164,9 +164,27 @@ test('Agent 2 theoretical link formulas are dimensionally consistent and flag sa
   assert.equal(sat.saturation_warning, true);
   assert.ok(sat.dimensional_checks.some((c) => c.status === 'warning'));
 
-  const dwdm = computeTheoreticalLink('DWDM-REF', TECH_PRESETS.fiber_dwdm);
-  assert.equal(dwdm.fspl_db, 0);
-  assert.ok(dwdm.dimensional_checks.some((c) => c.status === 'warning' && c.name.includes('OSNR')));
+  // Radio access: 3GPP TR 38.901 UMa NLOS, 1.5 km at 1.8 GHz
+  // PL = 13.54 + 39.08*log10(1500) + 20*log10(1.8) = 142.77 dB
+  const lte = computeTheoreticalLink('ENB-REF', { ...TECH_PRESETS.lte_1800, distance_km: 1.5 });
+  assert.ok(Math.abs(lte.fspl_db - 142.77) < 0.1, `PL ${lte.fspl_db}`);
+  assert.ok(lte.formulas.some((f) => f.id === 'path_loss'));
+  assert.ok(lte.assumptions.some((a) => a.includes('38.901')));
+
+  // Beyond the UMa validity range the result is flagged as extrapolated
+  const far = computeTheoreticalLink('ENB-FAR', { ...TECH_PRESETS.lte_1800, distance_km: 8 });
+  assert.ok(far.dimensional_checks.some((c) => c.status === 'warning' && c.detail.includes('5 km')));
+
+  // Every radio preset is a working link: its modulation is supported by its SNR
+  for (const [id, preset] of Object.entries(TECH_PRESETS)) {
+    const r = computeTheoreticalLink(id, preset);
+    assert.ok(Number.isFinite(r.theoretical_rx_dbm) && r.fade_margin_db > 0, `${id} margin ${r.fade_margin_db}`);
+    assert.ok(r.theoretical_ber < 1e-6, `${id} BER ${r.theoretical_ber}`);
+  }
+  // GSM keeps its 200 kHz carrier
+  const gsm = computeTheoreticalLink('BTS-REF', TECH_PRESETS.gsm_900);
+  const umts = computeTheoreticalLink('NODEB-REF', TECH_PRESETS.umts_2100);
+  assert.ok(gsm.effective_capacity_mbps < umts.effective_capacity_mbps);
 });
 
 test('Agent 3 supports configurable thresholds, aligned delta references, standalone BER action, and uncertainty', () => {
@@ -431,3 +449,15 @@ test('CSV parser accepts UTF-8 BOM, semicolon delimiter, quoted fields, and acce
 });
 
 
+
+test('sample radio network: healthy FH and base stations of every generation are normal, faults are not', () => {
+  const a1 = runLogTrainingAgent({ entries: generateSampleEquipmentLogs(42, 48), detectedFormat: 'sample' });
+  const a3 = runAnomalyDetectionAgent(a1, runTheoreticalSimAgent(TECH_PRESETS.microwave_18ghz, a1), DEFAULT_ANOMALY_THRESHOLDS);
+  for (const p of DEFAULT_SAMPLE_PROFILES) {
+    const status = a3.assessments.find((a) => a.node_id === p.node_id)!.status;
+    if (p.scenario === 'normal') assert.equal(status, 'normal', `${p.node_id} (${p.tech_type})`);
+    else assert.notEqual(status, 'normal', `${p.node_id} (${p.scenario})`);
+  }
+  const techs = new Set(DEFAULT_SAMPLE_PROFILES.map((p) => p.tech_type));
+  assert.equal(techs.size, Object.keys(TECH_PRESETS).length, 'every radio technology is represented');
+});

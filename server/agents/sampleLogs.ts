@@ -23,11 +23,13 @@ export const DEFAULT_SAMPLE_PROFILES: SampleProfile[] = [
   { node_id: 'FH-RABAT-01', tech_type: 'microwave_18ghz', distance_km: 8.5, frequency_ghz: 18, bandwidth_mhz: 56, tx_power_dbm: 24, modulation: 256, scenario: 'normal' },
   { node_id: 'FH-CASA-02', tech_type: 'microwave_18ghz', distance_km: 12.0, frequency_ghz: 18, bandwidth_mhz: 56, tx_power_dbm: 24, modulation: 256, scenario: 'antenna_misalignment' },
   { node_id: 'FH-TANGER-03', tech_type: 'microwave_18ghz', distance_km: 11.0, frequency_ghz: 18, bandwidth_mhz: 56, tx_power_dbm: 24, modulation: 64, scenario: 'rain_fade' },
-  { node_id: 'DWDM-CORE-01', tech_type: 'fiber_dwdm', distance_km: 42.0, frequency_ghz: 193100, bandwidth_mhz: 100, tx_power_dbm: 3, modulation: 64, scenario: 'normal' },
-  { node_id: 'DWDM-CORE-02', tech_type: 'fiber_dwdm', distance_km: 55.0, frequency_ghz: 193100, bandwidth_mhz: 100, tx_power_dbm: 3, modulation: 64, scenario: 'tx_degradation' },
-  { node_id: 'GNB-5G-01', tech_type: 'nr_5g_3500', distance_km: 1.4, frequency_ghz: 3.5, bandwidth_mhz: 100, tx_power_dbm: 43, modulation: 256, scenario: 'normal' },
-  { node_id: 'GNB-5G-02', tech_type: 'nr_5g_3500', distance_km: 2.0, frequency_ghz: 3.5, bandwidth_mhz: 100, tx_power_dbm: 43, modulation: 64, scenario: 'interference' },
-  { node_id: 'GNB-5G-03', tech_type: 'nr_5g_3500', distance_km: 1.6, frequency_ghz: 3.5, bandwidth_mhz: 100, tx_power_dbm: 43, modulation: 256, scenario: 'congestion' },
+  { node_id: 'BTS-2G-01', tech_type: 'gsm_900', distance_km: 3.0, frequency_ghz: 0.9, bandwidth_mhz: 0.2, tx_power_dbm: 43, modulation: 4, scenario: 'normal' },
+  // Access radio: downlink to a reference user, with a modulation the SNR supports
+  { node_id: 'NODEB-3G-01', tech_type: 'umts_2100', distance_km: 1.0, frequency_ghz: 2.1, bandwidth_mhz: 5, tx_power_dbm: 43, modulation: 4, scenario: 'tx_degradation' },
+  { node_id: 'ENB-4G-01', tech_type: 'lte_1800', distance_km: 0.8, frequency_ghz: 1.8, bandwidth_mhz: 20, tx_power_dbm: 46, modulation: 16, scenario: 'normal' },
+  { node_id: 'GNB-5G-01', tech_type: 'nr_5g_3500', distance_km: 0.3, frequency_ghz: 3.5, bandwidth_mhz: 100, tx_power_dbm: 43, modulation: 16, scenario: 'normal' },
+  { node_id: 'GNB-5G-02', tech_type: 'nr_5g_3500', distance_km: 0.3, frequency_ghz: 3.5, bandwidth_mhz: 100, tx_power_dbm: 43, modulation: 16, scenario: 'interference' },
+  { node_id: 'GNB-5G-03', tech_type: 'nr_5g_3500', distance_km: 0.25, frequency_ghz: 3.5, bandwidth_mhz: 100, tx_power_dbm: 43, modulation: 16, scenario: 'congestion' },
   { node_id: 'MMW-LINK-01', tech_type: 'mmwave_60ghz', distance_km: 0.65, frequency_ghz: 60, bandwidth_mhz: 200, tx_power_dbm: 20, modulation: 64, scenario: 'normal' },
   { node_id: 'MMW-LINK-02', tech_type: 'mmwave_60ghz', distance_km: 0.85, frequency_ghz: 60, bandwidth_mhz: 200, tx_power_dbm: 20, modulation: 64, scenario: 'rain_fade' },
 ];
@@ -80,7 +82,7 @@ export function generateSampleEquipmentLogs(seed = 42, stepsPerNode = 48): Equip
         ber = 2e-6 * Math.pow(10, 0.9 * progress);
         latency += 2.5 * progress;
       } else if (profile.scenario === 'tx_degradation') {
-        // Failing laser / SFP transmitter -> CRITIQUE
+        // Failing power amplifier (PA / RRU or ODU) -> CRITIQUE
         txPower -= 1.2 + 3.4 * progress;
         rxPower -= 1.4 + 3.8 * progress;
         snr -= 1.2 + 3.5 * progress;

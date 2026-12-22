@@ -11,6 +11,7 @@ import type {
   AlarmSeverity,
   AlarmsResponse,
   AnomalyThresholds,
+  DashboardResponse,
   EquipmentInventoryResponse,
   KpiResponse,
   KpiSample,
@@ -49,6 +50,7 @@ import {
 } from './server/agents/anomalyDetectionAgent.js';
 import { generateGeminiBrief, isGeminiConfigured } from './server/agents/geminiAgent.js';
 import { runFailurePrediction } from './server/agents/failurePredictionAgent.js';
+import { buildDashboard, buildMaintenanceWorkbook, type ReportState } from './server/reports/maintenanceReport.js';
 import {
   ExcelImportError,
   MAX_EXCEL_BYTES,
@@ -60,6 +62,7 @@ import {
   detectEquipment,
   nodeKey,
   observationsFromEntries,
+  restrictToRadio,
   type NodeObservation,
 } from './server/agents/equipmentDetection.js';
 
@@ -97,15 +100,49 @@ function loadEuropeanFhEntries(): {
   };
 }
 
+// Alarms derived from the same links' measured RSL (August 2022), see scripts/derive_openrainer_alarms.py
+const DEMO_ALARMS_PATH = path.resolve(
+  __dirname.endsWith('dist-server') ? path.resolve(__dirname, '..') : __dirname,
+  'data/openrainer_lepida_alarms_2022-08.xlsx'
+);
+const DEMO_ALARMS_NOTE =
+  'Alarmes de démonstration dérivées des mesures RSL réelles OpenRainER (août 2022) par des seuils de type NMS : RSL dégradé ≥ 10 dB (mineure), évanouissement ≥ 20 dB (majeure), RSL ≤ −90 dBm (critique). Ce ne sont pas des alarmes exportées par le NMS de l’opérateur.';
+
+let demoAlarmsCache: { alarms: AlarmEvent[]; observations: NodeObservation[] } | null | undefined;
+
+/** Read once; each caller gets its own copy, since live alarm handling mutates the list. */
+function loadDemoAlarms(): { alarms: AlarmEvent[]; observations: NodeObservation[] } | null {
+  if (demoAlarmsCache === undefined) {
+    demoAlarmsCache = null;
+    if (fs.existsSync(DEMO_ALARMS_PATH)) {
+      try {
+        const r = ingestExcelWorkbook(fs.readFileSync(DEMO_ALARMS_PATH), path.basename(DEMO_ALARMS_PATH));
+        if (r.alarms.length) demoAlarmsCache = { alarms: r.alarms, observations: r.observations };
+      } catch (err) {
+        console.warn(`[startup] Alarmes de démonstration illisibles : ${(err as Error).message}`);
+      }
+    }
+  }
+  return demoAlarmsCache
+    ? { alarms: demoAlarmsCache.alarms.map((a) => ({ ...a })), observations: demoAlarmsCache.observations }
+    : null;
+}
+
 const initialEuropeanFh = loadEuropeanFhEntries();
+const initialDemoAlarms = initialEuropeanFh ? loadDemoAlarms() : null;
 let rawLogEntries: EquipmentLogEntry[] =
   initialEuropeanFh?.entries ?? generateSampleEquipmentLogs(42, 48);
 let rawLogContentHint = initialEuropeanFh
   ? fs.readFileSync(EUROPEAN_FH_CSV_PATH, 'utf8').slice(0, 4096)
   : '';
 // What is known about each equipment and its alarms, for the current dataset
-let currentObservations: NodeObservation[] = observationsFromEntries(rawLogEntries);
-let currentAlarms: AlarmEvent[] = [];
+let currentObservations: NodeObservation[] = [
+  ...observationsFromEntries(rawLogEntries),
+  ...(initialDemoAlarms?.observations ?? []),
+];
+let currentAlarms: AlarmEvent[] = initialDemoAlarms?.alarms ?? [];
+// Shown with the alarms wherever they appear while they are the derived demo alarms
+let alarmSourceNote: string | null = initialDemoAlarms ? DEMO_ALARMS_NOTE : null;
 let currentKpis: KpiSample[] = [];
 
 /**
@@ -115,12 +152,38 @@ let currentKpis: KpiSample[] = [];
 function replaceDataset(
   entries: EquipmentLogEntry[],
   extras?: { observations?: NodeObservation[]; alarms?: AlarmEvent[]; kpis?: KpiSample[]; fromSnmp?: boolean }
-): void {
+): string[] | null {
+  const observations = extras?.observations ?? observationsFromEntries(entries);
+  // Only radio equipment feeds the agents; the rest stays listed as out of scope
+  const scoped = restrictToRadio(detectEquipment(observations, extras?.alarms ?? []), entries, extras?.alarms ?? []);
+  // Nothing radio in it: keep the current dataset
+  if (entries.length > 0 && scoped.entries.length === 0) return null;
   if (!extras?.fromSnmp && snmpCollector?.running) stopSnmp();
-  rawLogEntries = entries;
-  currentObservations = extras?.observations ?? observationsFromEntries(entries);
-  currentAlarms = extras?.alarms ?? [];
+  currentObservations = observations;
+  rawLogEntries = scoped.entries;
+  currentAlarms = scoped.alarms;
+  alarmSourceNote = null;
   currentKpis = extras?.kpis ?? [];
+  return scoped.warning ? [scoped.warning] : [];
+}
+
+const NOT_RADIO_ERROR =
+  'Aucune mesure d’équipement radio dans ces données : tous les équipements reconnus sont hors périmètre (cœur de réseau, transport optique ou routage IP). L’application supervise les faisceaux hertziens et le réseau d’accès radio 2G/3G/4G/5G.';
+
+/** OpenRainER measurements with the alarms derived from them. */
+function loadOpenRainerDataset(entries: EquipmentLogEntry[]): string[] {
+  const demo = loadDemoAlarms();
+  replaceDataset(entries, {
+    observations: [...observationsFromEntries(entries), ...(demo?.observations ?? [])],
+    alarms: demo?.alarms ?? [],
+  });
+  if (demo) alarmSourceNote = DEMO_ALARMS_NOTE;
+  return demo ? [DEMO_ALARMS_NOTE] : [];
+}
+
+/** Alarms of radio equipment only (SNMP traps can come from any device). */
+function radioAlarms(): AlarmEvent[] {
+  return restrictToRadio(detectEquipment(currentObservations, currentAlarms), [], currentAlarms).alarms;
 }
 
 let activeThresholds: AnomalyThresholds = { ...DEFAULT_ANOMALY_THRESHOLDS };
@@ -128,14 +191,15 @@ let agent1State: Agent1Result = runLogTrainingAgent({
   entries: rawLogEntries,
   sourceName: initialEuropeanFh
     ? EUROPEAN_FH_SOURCE_NAME
-    : 'sample_telecom_logs_fh_dwdm_5g.csv (jeu intégré)',
+    : 'sample_telecom_logs_radio.csv (jeu intégré)',
   detectedOriginLabel: initialEuropeanFh
-    ? 'Archive locale équipements FH — OpenRainER-CML (Lepida S.c.p.A., Italie)'
-    : 'Jeu de données interne (non live) — FH, DWDM, 5G NR, mmWave',
+    ? 'Archive locale équipements FH — OpenRainER-CML (Lepida S.c.p.A., Italie)' +
+      (initialDemoAlarms ? ` · ${initialDemoAlarms.alarms.length} alarme(s) dérivées des mesures` : '')
+    : 'Jeu de données interne (non live) — FH, mmWave, 2G, 3G, 4G, 5G NR',
   ingestionMethod: 'startup',
   detectedFormat: initialEuropeanFh ? 'csv' : 'sample',
   skippedRows: initialEuropeanFh?.skippedRows ?? 0,
-  warnings: initialEuropeanFh?.warnings ?? [],
+  warnings: [...(initialEuropeanFh?.warnings ?? []), ...(initialDemoAlarms ? [DEMO_ALARMS_NOTE] : [])],
   horizonMinutes: 60,
   epochs: 28,
 });
@@ -199,7 +263,12 @@ function runSnmpAnalysis(collector: SnmpCollector): void {
   const observations = Array.from(snmpObservations.entries(), ([k, o]) => ({ ...o, measurement_rows: counts.get(k) ?? 0 }));
 
   // Trap alarms are kept: they belong to the same live source
-  replaceDataset([...snmpEntries], { fromSnmp: true, observations, alarms: currentAlarms, kpis: [] });
+  const scope = replaceDataset([...snmpEntries], { fromSnmp: true, observations, alarms: currentAlarms, kpis: [] });
+  snmpLastAnalysisAt = Date.now();
+  if (!scope) {
+    console.warn(`[snmp] ${NOT_RADIO_ERROR}`);
+    return;
+  }
   rawLogContentHint = '';
   const cfg = collector.config;
   const versions = Array.from(new Set(cfg.targets.map((t) => `v${t.version}`))).join('/');
@@ -214,6 +283,7 @@ function runSnmpAnalysis(collector: SnmpCollector): void {
     skippedRows: 0,
     warnings: [
       'Mesures relevées par SNMP : débit (compteurs IF-MIB), CPU et température (MIB standard) ; niveaux radio uniquement pour les OID constructeur déclarés dans la configuration.',
+      ...scope,
     ],
     horizonMinutes: agent1State.horizon_minutes,
     epochs: 28,
@@ -244,6 +314,7 @@ function startSnmp(): { ok: true } | { ok: false; error: string } {
   snmpLastAnalysisAt = null;
   // Alarms now come from the traps of this collection only
   currentAlarms = [];
+  alarmSourceNote = null;
   snmpCollector = new SnmpCollector(config, {
     onCycle: onSnmpCycle,
     onAlarm: (a) => pushAlarm(currentAlarms, a),
@@ -429,7 +500,11 @@ async function startServer() {
       return;
     }
 
-    replaceDataset(parsed.entries);
+    const uploadScope = replaceDataset(parsed.entries);
+    if (!uploadScope) {
+      res.status(422).json({ error: NOT_RADIO_ERROR, warnings: parsed.warnings });
+      return;
+    }
     rawLogContentHint = content.slice(0, 4096);
     const detected = detectLogOrigin(content, rawFileName, parsed.format, rawLogEntries);
     agent1State = runLogTrainingAgent({
@@ -439,7 +514,7 @@ async function startServer() {
       ingestionMethod: isCsvMode ? 'csv_upload' : 'equipment_logs',
       detectedFormat: parsed.format,
       skippedRows: parsed.skippedRows,
-      warnings: parsed.warnings,
+      warnings: [...parsed.warnings, ...uploadScope],
       horizonMinutes: finiteOr(body?.horizonMinutes, 60),
       epochs: finiteOr(body?.epochs, 28),
     });
@@ -519,7 +594,10 @@ async function startServer() {
         currentKpis = result.kpis;
       }
       currentObservations = [...currentObservations, ...result.observations];
-      if (result.alarms.length > 0) currentAlarms = result.alarms;
+      if (result.alarms.length > 0) {
+        currentAlarms = result.alarms;
+        alarmSourceNote = null;
+      }
     }
 
     const payload: ExcelUploadResponse = {
@@ -606,9 +684,7 @@ async function startServer() {
   // Imported data does not change between requests: reuse the last model for it
   let predictionCache: { key: string; result: FailurePredictionResponse } | null = null;
 
-  app.get('/api/prediction', (req, res) => {
-    const horizonRaw = Number(req.query.horizon_h);
-    const horizon = Number.isFinite(horizonRaw) ? Math.min(72, Math.max(1, Math.round(horizonRaw))) : 24;
+  function predictionFor(horizon: number): FailurePredictionResponse {
     const live = Boolean(snmpCollector?.running);
     const last = currentAlarms[currentAlarms.length - 1];
     const key = [
@@ -618,18 +694,51 @@ async function startServer() {
       currentAlarms.filter((a) => a.active).length,
       last?.id ?? '',
       currentObservations.length,
+      alarmSourceNote ? 'derived' : '',
     ].join('|');
-    if (!live && predictionCache?.key === key) {
-      res.json(predictionCache.result);
-      return;
-    }
-    const result = runFailurePrediction(currentAlarms, {
+    if (!live && predictionCache?.key === key) return predictionCache.result;
+    const computed = runFailurePrediction(live ? radioAlarms() : currentAlarms, {
       horizonHours: horizon,
       knownNodes: currentObservations.map((o) => o.node_id),
       now: live ? new Date() : undefined,
     });
+    const result = alarmSourceNote ? { ...computed, notes: [alarmSourceNote, ...computed.notes] } : computed;
     if (!live) predictionCache = { key, result };
-    res.json(result);
+    return result;
+  }
+
+  // Radio fades build up and clear within hours: a few hours ahead is the useful horizon
+  const DEFAULT_HORIZON_H = 6;
+  const horizonOf = (raw: unknown): number => {
+    const n = Number(raw);
+    return Number.isFinite(n) ? Math.min(72, Math.max(1, Math.round(n))) : DEFAULT_HORIZON_H;
+  };
+
+  app.get('/api/prediction', (req, res) => {
+    res.json(predictionFor(horizonOf(req.query.horizon_h)));
+  });
+
+  const reportState = (horizon: number): ReportState => ({
+    sourceName: agent1State.source_name,
+    alarms: radioAlarms(),
+    equipment: detectEquipment(currentObservations, currentAlarms),
+    agent3: agent3State,
+    prediction: predictionFor(horizon),
+    alarmSourceNote,
+  });
+
+  app.get('/api/dashboard', (req, res) => {
+    const payload: DashboardResponse = buildDashboard(reportState(horizonOf(req.query.horizon_h)));
+    res.json(payload);
+  });
+
+  app.get('/api/report/maintenance.xlsx', (req, res) => {
+    const horizon = horizonOf(req.query.horizon_h);
+    const buffer = buildMaintenanceWorkbook(reportState(horizon));
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="rapport_maintenance_${stamp}.xlsx"`);
+    res.send(buffer);
   });
 
   app.get('/api/alarms', (req, res) => {
@@ -645,6 +754,7 @@ async function startServer() {
     );
     const payload: AlarmsResponse = {
       source_name: agent1State.source_name,
+      source_note: alarmSourceNote,
       total: currentAlarms.length,
       active: currentAlarms.filter((a) => a.active).length,
       by_severity,
@@ -806,7 +916,11 @@ async function startServer() {
         return;
       }
 
-      replaceDataset(parsed.entries);
+      const liveScope = replaceDataset(parsed.entries);
+      if (!liveScope) {
+        res.status(422).json({ error: NOT_RADIO_ERROR, warnings: parsed.warnings });
+        return;
+      }
       rawLogContentHint = content.slice(0, 4096);
       const detected = detectLogOrigin(
         content,
@@ -821,7 +935,7 @@ async function startServer() {
         ingestionMethod: 'equipment_logs',
         detectedFormat: parsed.format,
         skippedRows: parsed.skippedRows,
-        warnings: parsed.warnings,
+        warnings: [...parsed.warnings, ...liveScope],
         horizonMinutes: finiteOr(body?.horizonMinutes, agent1State.horizon_minutes),
         epochs: finiteOr(body?.epochs, 28),
       });
@@ -855,7 +969,7 @@ async function startServer() {
         'csv',
         archive.entries
       );
-      replaceDataset(archive.entries);
+      const demoNotes = loadOpenRainerDataset(archive.entries);
       rawLogContentHint = rawArchive.slice(0, 4096);
       const notice =
         'Aucun connecteur temps réel NMS/SNMP/Syslog n’est configuré sur le serveur (EQUIPMENT_LOGS_API_URL absente). L’archive locale de logs équipements disponible a été réutilisée automatiquement.';
@@ -867,7 +981,7 @@ async function startServer() {
         ingestionMethod: 'equipment_logs',
         detectedFormat: 'csv',
         skippedRows: archive.skippedRows,
-        warnings: [notice, ...archive.warnings],
+        warnings: [notice, ...archive.warnings, ...demoNotes],
         horizonMinutes: finiteOr(body?.horizonMinutes, agent1State.horizon_minutes),
         epochs: finiteOr(body?.epochs, 28),
       });
@@ -892,7 +1006,11 @@ async function startServer() {
       return;
     }
 
-    replaceDataset(remote.entries);
+    const remoteScope = replaceDataset(remote.entries);
+    if (!remoteScope) {
+      res.status(422).json({ error: NOT_RADIO_ERROR, live_alarm_api_configured: true });
+      return;
+    }
     rawLogContentHint = '';
     agent1State = runLogTrainingAgent({
       entries: rawLogEntries,
@@ -901,7 +1019,7 @@ async function startServer() {
       ingestionMethod: 'equipment_logs',
       detectedFormat: remote.format,
       skippedRows: remote.skippedRows,
-      warnings: remote.warnings,
+      warnings: [...remote.warnings, ...remoteScope],
       horizonMinutes: finiteOr(body?.horizonMinutes, agent1State.horizon_minutes),
       epochs: finiteOr(body?.epochs, 28),
     });
@@ -930,15 +1048,17 @@ async function startServer() {
         res.status(404).json({ error: 'Jeu européen OpenRainER-CML introuvable sur le serveur.' });
         return;
       }
-      replaceDataset(eu.entries);
+      const demoNotes = loadOpenRainerDataset(eu.entries);
       agent1State = runLogTrainingAgent({
         entries: rawLogEntries,
         sourceName: EUROPEAN_FH_SOURCE_NAME,
-        detectedOriginLabel: 'Archive locale équipements FH — OpenRainER-CML (Lepida S.c.p.A., Italie)',
+        detectedOriginLabel:
+          'Archive locale équipements FH — OpenRainER-CML (Lepida S.c.p.A., Italie)' +
+          (currentAlarms.length ? ` · ${currentAlarms.length} alarme(s) dérivées des mesures` : ''),
         ingestionMethod: 'equipment_logs',
         detectedFormat: 'csv',
         skippedRows: eu.skippedRows,
-        warnings: eu.warnings,
+        warnings: [...eu.warnings, ...demoNotes],
         horizonMinutes: finiteOr(body?.horizonMinutes, agent1State.horizon_minutes),
         epochs: finiteOr(body?.epochs, 28),
       });
@@ -946,8 +1066,8 @@ async function startServer() {
       replaceDataset(generateSampleEquipmentLogs(42, 48));
       agent1State = runLogTrainingAgent({
         entries: rawLogEntries,
-        sourceName: 'sample_telecom_logs_fh_dwdm_5g.csv (jeu intégré)',
-        detectedOriginLabel: 'Jeu de données interne (non live) — FH, DWDM, 5G NR, mmWave',
+        sourceName: 'sample_telecom_logs_radio.csv (jeu intégré)',
+        detectedOriginLabel: 'Jeu de données interne (non live) — FH, mmWave, 2G, 3G, 4G, 5G NR',
         ingestionMethod: 'startup',
         detectedFormat: 'sample',
         horizonMinutes: finiteOr(body?.horizonMinutes, agent1State.horizon_minutes),
@@ -985,13 +1105,8 @@ async function startServer() {
       return;
     }
     const sanitized: Partial<TheoreticalParams> = {};
-    if (
-      raw.tech_preset === 'microwave_18ghz' ||
-      raw.tech_preset === 'fiber_dwdm' ||
-      raw.tech_preset === 'nr_5g_3500' ||
-      raw.tech_preset === 'mmwave_60ghz'
-    ) {
-      sanitized.tech_preset = raw.tech_preset;
+    if (typeof raw.tech_preset === 'string' && Object.hasOwn(TECH_PRESETS, raw.tech_preset)) {
+      sanitized.tech_preset = raw.tech_preset as TheoreticalParams['tech_preset'];
     }
     const numKeys: Exclude<keyof TheoreticalParams, 'tech_preset' | 'modulation'>[] = [
       'frequency_ghz',
@@ -1005,7 +1120,6 @@ async function startServer() {
       'misc_loss_db',
       'noise_figure_db',
       'rain_rate_mmh',
-      'fiber_attenuation_db_per_km',
       'rx_sensitivity_dbm',
       'spectral_efficiency_overhead',
       'utilization_rho',

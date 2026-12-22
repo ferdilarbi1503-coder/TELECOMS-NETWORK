@@ -1,6 +1,13 @@
 # Telecom Predictive Simulation System
 
-Plateforme web multi-agents pour la maintenance préventive de liaisons télécoms : faisceaux hertziens (FH), fibre DWDM, 5G NR et mmWave. Elle lit des journaux d'équipements, les compare à un bilan de liaison théorique et classe chaque liaison en **normal**, **risque** ou **critique**, avec des actions préventives.
+Plateforme web multi-agents pour la maintenance préventive des **systèmes radio** :
+
+- **faisceaux hertziens** : FH de 6 à 50 GHz, et mmWave / E-band de 50 à 100 GHz ;
+- **réseau d'accès radio** : stations de base 2G (GSM), 3G (UMTS), 4G (LTE) et 5G (NR).
+
+Elle lit les mesures et les alarmes des équipements (import Excel ou CSV, collecte SNMP). Elle les compare à un bilan de liaison théorique et classe chaque équipement en **normal**, **risque** ou **critique**, avec des actions préventives. Elle estime aussi le risque de panne à quelques heures.
+
+Les équipements hors de ce périmètre sont reconnus et listés comme « hors périmètre », mais exclus des analyses : cœur de réseau (MME, SMF, AMF…), transport optique (fibre, DWDM, SDH) et routeurs IP.
 
 Stack : TypeScript, serveur Express 5, interface React 19 + Vite + Tailwind.
 
@@ -40,18 +47,67 @@ Le port est fixé à 3000 dans [server/config.ts](server/config.ts).
 | Agent | Fichier | Rôle |
 |---|---|---|
 | 1. Journaux et prévision | [server/agents/logTrainingAgent.ts](server/agents/logTrainingAgent.ts) | Lit CSV, JSON ou Syslog, convertit les unités, mesure la qualité des données, entraîne une régression autorégressive du débit et calcule un score de risque par passage de messages. |
-| 2. Simulation théorique | [server/agents/theoreticalSimAgent.ts](server/agents/theoreticalSimAgent.ts) | Bilan de liaison : affaiblissement en espace libre, pluie (ITU-R P.838), gaz (ITU-R P.676), Shannon-Hartley, taux d'erreur M-QAM, file M/M/1, Erlang-B. |
+| 2. Simulation théorique | [server/agents/theoreticalSimAgent.ts](server/agents/theoreticalSimAgent.ts) | Bilan de liaison radio (voir ci-dessous), Shannon-Hartley, taux d'erreur M-QAM, file M/M/1, Erlang-B. |
 | 3. Détection d'anomalies | [server/agents/anomalyDetectionAgent.ts](server/agents/anomalyDetectionAgent.ts) | Compare mesuré, prédit et théorique selon des seuils réglables, puis propose des actions préventives. |
 | Prédiction de pannes | [server/agents/failurePredictionAgent.ts](server/agents/failurePredictionAgent.ts) | Apprend sur l'historique des alarmes la probabilité d'une alarme majeure dans les prochaines heures, pour chaque équipement (voir plus bas). |
 | Synthèse IA (option) | [server/agents/geminiAgent.ts](server/agents/geminiAgent.ts) | Rapport rédigé par Gemini à partir des résultats des trois agents. |
 
 Les types partagés entre serveur et interface sont dans [shared/types.ts](shared/types.ts).
 
+### Technologies et modèles de propagation
+
+L'agent 2 propose 6 préréglages, un par technologie. Les valeurs de chaque préréglage sont consultables via `GET /api/agents/presets`.
+
+| Préréglage | Système | Point de référence | Affaiblissement et disponibilité |
+|---|---|---|---|
+| FH 18 GHz | Faisceau hertzien | Bond de 10 km, 256-QAM | Espace libre (ITU-R P.525), pluie (P.838), gaz (P.676), évanouissements Vigants-Barnett |
+| mmWave 60 GHz | Faisceau hertzien | Bond de 0,7 km, 64-QAM | Idem |
+| 2G GSM 900 | Accès radio | Terminal à 3 km, porteuse de 200 kHz | 3GPP TR 38.901 UMa NLOS, masquage log-normal σ = 8 dB |
+| 3G UMTS 2100 | Accès radio | Terminal à 1 km, QPSK | Idem |
+| 4G LTE 1800 | Accès radio | Terminal à 0,8 km, 20 MHz, 16-QAM | Idem |
+| 5G NR 3,5 GHz | Accès radio | Terminal à 0,3 km, 100 MHz, 16-QAM | Idem |
+
+Pour l'accès radio, le calcul porte sur la liaison descendante de la station de base vers un terminal de référence :
+
+- **Affaiblissement :** PL = 13,54 + 39,08·log10(d en m) + 20·log10(f en GHz), selon 3GPP TR 38.901 UMa NLOS, avec un terminal à 1,5 m de hauteur.
+- **Disponibilité :** probabilité de couverture avec un masquage log-normal, P_coupure = ½·erfc(M / (σ√2)), où M est la marge.
+- **Domaine de validité :** au-delà de 5 km, le résultat est signalé comme extrapolé.
+- **Modulation :** dans chaque préréglage, elle est choisie pour que le SNR théorique la supporte (BER non codé inférieur à 10⁻⁶).
+
+Ces préréglages sont des valeurs de référence, pas les paramètres d'un réseau réel : ajustez-les à vos équipements.
+
+La technologie de chaque équipement est détectée automatiquement (voir plus bas). La simulation par équipement utilise le préréglage de sa technologie.
+
 ## Données
 
 Au démarrage, le serveur charge [data/openrainer_lepida_fh_real.csv](data/openrainer_lepida_fh_real.csv) : 864 relevés réels de 12 liaisons FH pendant une tempête (19 août 2022, Émilie-Romagne). Source : OpenRainER-CML, Lepida S.c.p.A., DOI [10.5281/zenodo.10593848](https://doi.org/10.5281/zenodo.10593848), licence CC BY 4.0.
 
-Ce jeu ne contient que la puissance émise et reçue, la fréquence et la distance. Le débit, le SNR, le BER et la latence en sont absents. Conséquence : l'agent 1 **ne s'entraîne pas** sur ce jeu et l'indique dans ses limitations. Pour obtenir un modèle entraîné, importez des journaux qui contiennent ces mesures, ou utilisez le jeu synthétique intégré (`POST /api/agents/run-pipeline` avec `{"useSample": true}`).
+Ce jeu ne contient que la puissance émise et reçue, la fréquence et la distance. Le débit, le SNR, le BER et la latence en sont absents. Conséquence : l'agent 1 **ne s'entraîne pas** sur ce jeu et l'indique dans ses limitations. Pour obtenir un modèle entraîné, importez des journaux qui contiennent ces mesures, ou utilisez le jeu synthétique intégré (`POST /api/agents/run-pipeline` avec `{"useSample": true}`). Ce jeu synthétique compte 11 équipements, avec toutes les technologies : FH, mmWave, 2G, 3G, 4G et 5G.
+
+#### Alarmes de démonstration, dérivées des mesures
+
+Aucun jeu public d'alarmes radio réelles n'a pu être utilisé. Les jeux trouvés sont soit anonymisés et sans dates, soit sans licence. Le serveur charge donc aussi [data/openrainer_lepida_alarms_2022-08.xlsx](data/openrainer_lepida_alarms_2022-08.xlsx). Ce fichier contient **des alarmes calculées à partir des mesures réelles**, et non des alarmes exportées par un NMS.
+
+**Données d'origine.** Les niveaux reçus (RSL) à la minute des 151 liaisons OpenRainER pendant tout le mois d'août 2022, soit 2 canaux par liaison.
+
+**Règles.** Pour chaque canal, le niveau nominal est le RSL médian du mois. Trois seuils de type NMS lui sont appliqués :
+
+| Code | Sévérité | Condition |
+|---|---|---|
+| `RSL_DEGRADE` | Mineure | RSL plus de 10 dB sous le nominal |
+| `RSL_DEEP_FADE` | Majeure | RSL plus de 20 dB sous le nominal |
+| `RX_SIGNAL_LOSS` | Critique | RSL ≤ −90 dBm |
+
+**Levée et apparition.**
+- Une alarme apparaît après 2 minutes consécutives au-delà de son seuil.
+- Elle est levée après 5 minutes revenues sous le seuil diminué de 3 dB d'hystérésis.
+- Les minutes sans mesure ne lèvent ni ne déclenchent d'alarme.
+
+**Résultat.** 4 978 alarmes. À l'import, les alarmes des deux canaux d'une même liaison sont fusionnées : il reste 3 718 alarmes sur 140 liaisons, dont 400 critiques, 1 123 majeures et 2 195 mineures.
+
+**Reproduire le fichier.** Les scripts sont [scripts/derive_openrainer_alarms.py](scripts/derive_openrainer_alarms.py) (Python, avec numpy et netCDF4) et [scripts/build_alarms_xlsx.ts](scripts/build_alarms_xlsx.ts). Ils prennent en entrée l'archive mensuelle `CML_202208…nc.gz` du jeu OpenRainER-CML.
+
+L'interface, l'API (`source_note`), le rapport et la prédiction rappellent l'origine de ces alarmes tant qu'elles sont chargées. Importer vos propres alarmes les remplace.
 
 Colonnes reconnues à l'import (avec alias français et anglais) : `timestamp`, `node_id`, `tech_type`, `throughput_mbps`, `capacity_mbps`, `tx_power_dbm`, `rx_power_dbm`, `snr_db`, `ber`, `latency_ms`, `packet_loss_pct`, `jitter_ms`, `temperature_c`, `cpu_usage`, `distance_km`, `frequency_ghz`.
 
@@ -61,23 +117,39 @@ Le bouton « Importer CSV / Excel » accepte aussi les classeurs `.xlsx`, `.xlsm
 
 - **mesures** : au moins une colonne de mesure (RSL, TSL, SNR, débit…). Ces lignes alimentent les trois agents ;
 - **alarmes** : une colonne de sévérité et une colonne de code ou de description. Les sévérités françaises et anglaises sont normalisées, les doublons sont fusionnés, et les alarmes du type LOS, LOF ou lien coupé sont marquées « coupure de service probable » ;
-- **inventaire** : constructeur, modèle, type d'élément (SMF, AMF…), sysDescr, sysObjectID ou adresse IP ;
-- **format long** : une ligne par équipement, indicateur et date (colonnes nom d'indicateur + valeur). Les indicateurs qui sont des mesures radio ou transport (RSL, SNR, BER, débit…) sont regroupés en lignes de mesures pour les agents. Les autres, par exemple des compteurs de sessions, sont conservés comme **KPI bruts** (`GET /api/kpis`), sans conversion ni valeur inventée ;
+- **inventaire** : constructeur, modèle, type d'élément (eNodeB, BTS, faisceau hertzien…), sysDescr, sysObjectID ou adresse IP ;
+- **format long** : une ligne par équipement, indicateur et date (colonnes nom d'indicateur + valeur). Les indicateurs qui sont des mesures radio (RSL, SNR, BER, débit…) sont regroupés en lignes de mesures pour les agents. Les autres, par exemple des taux de succès RRC, sont conservés comme **KPI bruts** (`GET /api/kpis`), sans conversion ni valeur inventée ;
 - les autres onglets sont ignorés, avec la raison.
 
 La ligne d'en-tête est cherchée dans les 10 premières lignes, donc un titre au-dessus du tableau ne gêne pas. Les dates Excel n'ont pas de fuseau horaire : elles sont lues comme des heures UTC. Les horodatages Unix (10 ou 13 chiffres) sont déjà en UTC.
 
-Les en-têtes chinois des exports d'opérateurs (网元名称, 告警级别, 告警标题, 指标名称…) sont reconnus. Les niveaux 一级 à 四级 sont convertis en critique, majeure, mineure et avertissement, et les valeurs du type `{name=二级告警, id=2}` sont décodées. Un classeur sans mesures (alarmes, inventaire ou KPI) complète les données déjà chargées. On peut donc importer l'un après l'autre les fichiers d'un même export.
-
-#### Jeu d'exemple : défauts d'un cœur de réseau 5G
-
-[data/zenodo_7003755_5gc_fault/](data/zenodo_7003755_5gc_fault/) contient 3 classeurs réels : 1 000 alarmes, l'inventaire de 10 éléments de réseau et 1 020 valeurs de KPI. Ils proviennent de fonctions SMF, AMF et PCF Huawei d'un cœur de réseau 5G, en août 2022. Source : konghuaming, « data of 5GC network fault », Zenodo, [10.5281/zenodo.7003755](https://doi.org/10.5281/zenodo.7003755), licence CC BY 4.0. Fichiers non modifiés.
-
-Ce jeu ne contient **pas** de liaison radio ni de mesure RSL, SNR ou BER. Il sert à l'import des alarmes, à la détection des équipements et aux KPI, pas aux agents radio. Ses heures d'alarme sont en heure de Chine (UTC+8) et sont lues comme UTC, alors que ses KPI sont horodatés en UTC. Il y a donc 8 h de décalage entre les deux.
+Les en-têtes chinois des exports Huawei U2000/U2020 (网元名称, 告警级别, 告警标题, 指标名称…) sont reconnus. Les niveaux 一级 à 四级 sont convertis en critique, majeure, mineure et avertissement, et les valeurs du type `{name=二级告警, id=2}` sont décodées. Un classeur sans mesures (alarmes, inventaire ou KPI) complète les données déjà chargées. On peut donc importer l'un après l'autre les fichiers d'un même export.
 
 ### Détection automatique des équipements
 
-Pour chaque équipement, le serveur déduit le constructeur, le modèle et la technologie, puis affiche les indices utilisés et un niveau de confiance. Les indices sont le numéro d'entreprise IANA du sysObjectID, les signatures constructeur (Huawei, Ericsson, Nokia, Ceragon, SIAE, ZTE, Aviat, Cisco, Juniper…, y compris leurs noms chinois 华为, 中兴…), la fréquence et le nom de l'équipement. Les fonctions de cœur de réseau (SMF, AMF, PCF, MME…) sont reconnues comme telles, et aucune technologie radio ne leur est attribuée. Cette détection fonctionne par **règles déterministes** et n'est pas un modèle d'apprentissage. Quand la technologie manque dans les mesures, celle qui a été détectée la complète, sauf si elle ne repose que sur le nom.
+Pour chaque équipement, le serveur déduit plusieurs informations, puis affiche les indices utilisés et un niveau de confiance :
+
+- le constructeur et le modèle ;
+- le **système** : faisceau hertzien ou accès radio ;
+- la **technologie** : FH, mmWave, 2G, 3G, 4G ou 5G.
+
+**Indices utilisés, du plus fiable au moins fiable :**
+1. le numéro d'entreprise IANA du sysObjectID ;
+2. les signatures constructeur : Huawei, Ericsson, Nokia, ZTE, Samsung, Ceragon, SIAE, Aviat…, y compris leurs noms chinois 华为, 中兴… ;
+3. le type d'élément : BTS, NodeB, eNodeB, gNodeB, RTN, MINI-LINK… ;
+4. la bande de fréquence : 900 MHz pour la 2G, 1800 MHz pour la 4G, 2100 MHz pour la 3G, 3,5 GHz pour la 5G, 6 à 50 GHz pour le FH, 50 à 100 GHz pour le mmWave ;
+5. le nom de l'équipement.
+
+**Matériel multi-technologies.** Le matériel de station de base partagé entre générations (BBU, RRU, AAU, Flexi, AirScale…) est classé « accès radio, génération indéterminée ».
+
+**Équipements hors périmètre.** Sont reconnus comme hors périmètre :
+- les fonctions de cœur de réseau (MME, SMF, AMF, MSC, HLR…) ;
+- le transport optique (DWDM, OTN, SDH, porteuse à 190 THz) ;
+- les routeurs et commutateurs IP.
+
+Ces équipements restent listés, avec le motif, mais leurs mesures, alarmes et KPI ne sont **pas analysés**. Un avertissement le signale. Un fichier qui ne contient que des équipements hors périmètre est refusé (HTTP 422).
+
+**Méthode.** Cette détection fonctionne par **règles déterministes** et n'est pas un modèle d'apprentissage. Quand la technologie manque dans les mesures, celle qui a été détectée la complète, sauf si elle ne repose que sur le nom.
 
 ### Collecte SNMP en temps réel
 
@@ -112,17 +184,19 @@ Mesures possibles : `rx_power_dbm`, `tx_power_dbm`, `snr_db`, `ber`, `temperatur
 
 ### Prédiction de pannes
 
-L'onglet « Prédiction de pannes » estime, pour chaque équipement, la probabilité d'une **panne dans les H prochaines heures**. Une panne est définie comme au moins une alarme de sévérité majeure ou critique. L'horizon H se règle de 3 à 48 h, avec 24 h par défaut. Le modèle apprend à partir des alarmes importées (Excel, CSV) ou reçues par traps SNMP.
+L'onglet « Prédiction de pannes » estime, pour chaque équipement, la probabilité d'une **panne dans les H prochaines heures**. Une panne est définie comme au moins une alarme de sévérité majeure ou critique. L'horizon H se règle de 1 à 48 h, avec **6 h par défaut**. Un évanouissement radio (pluie, propagation) se forme et se résorbe en quelques heures : c'est l'échelle de temps où une alerte reste utile. Le modèle apprend à partir des alarmes importées (Excel, CSV) ou reçues par traps SNMP.
 
 **Méthode.**
-1. **Fenêtres d'observation.** L'historique est découpé en fenêtres d'une heure par équipement. Pour chaque fenêtre, 11 variables décrivent uniquement les alarmes déjà apparues, jamais les suivantes :
+1. **Fenêtres d'observation.** L'historique est découpé en fenêtres d'une heure par équipement. Pour chaque fenêtre, 14 variables décrivent uniquement les alarmes déjà apparues, jamais les suivantes. 11 portent sur l'équipement lui-même :
    - nombre d'alarmes majeures et mineures sur 1 h, 6 h et 24 h ;
    - hausse des alarmes mineures ;
    - alarmes à impact service ;
    - codes d'alarme différents ;
    - alarmes actives ;
    - heures depuis la dernière alarme majeure.
-2. **Modèle.** Une régression logistique régularisée relie ces variables à l'apparition d'une panne. Elle est écrite sans bibliothèque et ses poids sont affichés : on voit ce que le modèle a appris et ce qui fait monter le risque de chaque équipement.
+
+   Les 3 autres décrivent le **contexte réseau** : le nombre d'autres équipements en alarme majeure sur 1 h et 6 h, et en alarme mineure sur 1 h. Une averse touche plusieurs liaisons voisines presque en même temps, d'où l'intérêt de ces variables.
+2. **Modèle.** Une régression logistique régularisée (L2) relie ces variables à l'apparition d'une panne. Elle est ajustée par la méthode de Newton (IRLS), avec un pas réduit tant que la perte ne baisse pas. Elle est écrite sans bibliothèque et ses poids sont affichés : on voit ce que le modèle a appris et ce qui fait monter le risque de chaque équipement.
 3. **Validation dans le temps.** Le modèle est entraîné sur les 70 % les plus anciens de l'historique et testé sur les 30 % suivants. Les fenêtres d'entraînement dont l'horizon déborde sur la période de test sont retirées.
 4. **Comparaison.** La précision, le rappel, le F1 et l'AUC sont comparés à une règle naïve : « une alarme majeure récente annonce la suivante ».
 5. **Modèle final.** Il est réentraîné sur tout l'historique pour calculer le risque actuel.
@@ -135,20 +209,56 @@ L'onglet « Prédiction de pannes » estime, pour chaque équipement, la probabi
 - **Équipement sans aucune alarme reçue :** il est signalé comme tel.
 - **Moment du calcul :** pour des données importées, le risque est calculé au moment de la dernière alarme de l'historique ; pendant la collecte SNMP, à l'heure actuelle.
 
-**Résultat sur le jeu Zenodo (5GC), horizon 24 h.**
-- **Entraînement :** du 10 au 13 août. **Test :** du 14 au 16 août, avec 19 pannes.
-- **Modèle :** F1 0,54, AUC 0,69 (précision 53 %, rappel 55 %).
-- **Règle naïve :** F1 0,17.
-- **Horizons courts :** à 3 h et 6 h, la règle naïve fait mieux que le modèle (F1 0,29 contre 0,25 et 0,22).
+**Résultat sur les alarmes de démonstration (dérivées des mesures OpenRainER, août 2022).**
 
-Avec 7 jours d'alarmes, 7 équipements et 4 équipements seulement en panne, ces chiffres montrent que la méthode fonctionne. Ils ne prouvent pas que le modèle se généralise : il faut un historique de plusieurs mois pour conclure.
+Données : 140 liaisons FH et 1 519 pannes. L'entraînement couvre du 1er au 22 août, le test du 22 au 31 août, avec environ 375 pannes en test.
+
+| Horizon | AUC | F1 modèle | F1 règle naïve | Précision / rappel |
+|---|---|---|---|---|
+| 1 h | 0,84 | 0,11 | 0,06 | 11 % / 10 % |
+| 3 h | 0,75 | 0,06 | 0,04 | 5 % / 6 % |
+| **6 h (défaut)** | 0,65 | 0,11 | 0,03 | 8 % / 18 % |
+| 12 h | 0,58 | 0,06 | 0,05 | 6 % / 6 % |
+| 24 h | 0,66 | 0,26 | 0,26 | 24 % / 30 % |
+
+**Lecture.**
+- **Classement :** à court terme, le modèle classe nettement mieux les situations que le hasard (AUC 0,84 à 1 h).
+- **Comparaison :** il fait mieux que la règle naïve jusqu'à 12 h. À 24 h, il ne fait pas mieux qu'elle.
+- **Précision :** elle reste faible. Une alerte sur dix environ est suivie d'une panne, car un évanouissement dû à la pluie est en partie imprévisible à partir des seules alarmes.
+- **Variables utiles :** les plus fortes sont celles du contexte réseau, c'est-à-dire les autres liaisons déjà en alarme.
+
+**Portée de ces chiffres.** Ces alarmes sont dérivées des mesures par des seuils. Les chiffres valident donc la méthode, pas sa performance sur les alarmes d'un vrai NMS : il faut l'historique d'alarmes réel de votre réseau pour conclure.
 
 Le modèle ne voit que les alarmes, ni les mesures radio ni les KPI. Une panne qui survient sans alarme précurseur ne peut pas être anticipée.
+
+### Tableau de bord et rapport de maintenance
+
+**Vue d'ensemble.** La vue d'ensemble s'ouvre sur un tableau de bord qui montre :
+- les alarmes actives, dont les critiques et majeures, et celles à impact service ;
+- les équipements à risque de panne élevé à 6 h ;
+- les équipements détectés, par technologie radio, avec ceux hors périmètre ;
+- un histogramme des alarmes par heure (historique de 3 jours ou moins) ou par jour, empilé par sévérité. Il a une info-bulle au survol et une vue tableau ;
+- les équipements au risque de panne le plus élevé ;
+- les équipements les plus en alarme.
+
+**Rapport final.** Le bouton « Rapport final » ajoute une section « Alarmes et prédiction de pannes », imprimable en PDF par le navigateur. Son bouton **Export Excel** télécharge un classeur de 5 onglets :
+
+| Onglet | Contenu |
+|---|---|
+| Synthèse | Chiffres clés : équipements, alarmes par sévérité et leur origine, état des liaisons mesurées, risque de panne et scores du modèle |
+| Équipements | Une ligne par équipement : constructeur, modèle, technologie, état des mesures (agent 3), risque de panne et son facteur principal, alarmes |
+| Actions préventives | Inspections pour les équipements à risque de panne élevé, puis actions de l'agent 3, de la plus urgente à la moins urgente |
+| Alarmes | Toutes les alarmes, de la plus récente à la plus ancienne |
+| Prédiction de pannes | Méthode, période d'entraînement et de test, scores comparés à la règle naïve, poids du modèle, remarques |
+
+Les textes venant des fichiers importés sont écrits comme du texte et jamais comme des formules Excel.
 
 ## Limites connues
 
 - **Score de risque « GNN »** ([server/gnnModel.ts](server/gnnModel.ts)) : il apprend sur des pseudo-étiquettes heuristiques (seuils SNR, BER, température, Rx, charge), pas sur un historique de pannes réelles. Il reproduit donc ces seuils plus qu'il ne les prédit.
 - **Jeu synthétique intégré** : `useSample` charge des journaux générés par programme (`server/agents/sampleLogs.ts`), pas des mesures réelles.
+- **Alarmes de démonstration** : elles sont dérivées des mesures par des seuils, et non exportées d'un NMS (voir « Données »).
+- **Accès radio** : le bilan théorique est celui d'un terminal de référence avec un modèle statistique (38.901). Il ne remplace pas une étude de couverture ni les compteurs de performance de l'OMC.
 - **Pas d'authentification** : CORS est ouvert et le serveur écoute sur `0.0.0.0`. L'état est global : tout client peut remplacer le jeu de données ou les seuils pour tous les autres. À n'utiliser que sur un réseau de confiance.
 
 ## Principaux endpoints
@@ -160,8 +270,11 @@ Le modèle ne voit que les alarmes, ni les mesures radio ni les KPI. Une panne q
 | POST | `/api/agents/upload-logs` | Import d'un fichier de journaux (`content`, `fileName`, `mode`) |
 | POST | `/api/agents/upload-excel` | Import d'un classeur Excel (`fileName`, `contentBase64`, `horizonMinutes`, `epochs`) |
 | GET | `/api/equipment` | Équipements détectés, avec les indices et le niveau de confiance |
-| GET | `/api/alarms` | Alarmes importées (`node_id`, `active=1`, `limit`) |
-| GET | `/api/prediction` | Risque de panne par équipement, évaluation et poids du modèle (`horizon_h`, 1 à 72, défaut 24) |
+| GET | `/api/alarms` | Alarmes des équipements radio (`node_id`, `active=1`, `limit`) ; `source_note` indique des alarmes dérivées |
+| GET | `/api/dashboard` | Données du tableau de bord (alarmes par sévérité et dans le temps, équipements, risque de panne ; `horizon_h`, défaut 6) |
+| GET | `/api/report/maintenance.xlsx` | Rapport de maintenance préventive en Excel (`horizon_h`, défaut 6) |
+| GET | `/api/prediction` | Risque de panne par équipement, évaluation et poids du modèle (`horizon_h`, 1 à 72, défaut 6) |
+| GET | `/api/agents/presets` | Préréglages des 6 technologies radio |
 | GET | `/api/snmp/status` | État de la collecte SNMP (équipements, dernières valeurs, traps), sans aucun secret |
 | POST | `/api/snmp/start` | Démarre la collecte SNMP selon `config/snmp.json` |
 | POST | `/api/snmp/stop` | Arrête la collecte SNMP et le récepteur de traps |
@@ -179,4 +292,4 @@ Copyright (c) 2026 FERDI larbi. Tous droits réservés : le code est visible pub
 Les jeux de données tiers ne sont pas concernés et restent sous licence CC BY 4.0 :
 
 - `data/openrainer_lepida_fh_real.csv` (Lepida S.c.p.A., OpenRainER-CML) ;
-- `data/zenodo_7003755_5gc_fault/` (konghuaming, Zenodo 7003755).
+- `data/openrainer_lepida_alarms_2022-08.xlsx` : œuvre dérivée du même jeu. Les alarmes ont été calculées à partir des RSL mesurés par `scripts/derive_openrainer_alarms.py`. Ce ne sont pas des alarmes publiées par Lepida.

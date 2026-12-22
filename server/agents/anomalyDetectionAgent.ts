@@ -11,6 +11,7 @@ import type {
   UncertaintyStatus,
 } from '../../shared/types.js';
 import { clip } from '../rng.js';
+import { systemOf } from './equipmentDetection.js';
 
 export const DEFAULT_ANOMALY_THRESHOLDS: AnomalyThresholds = {
   rx_delta_risk_db: -3,
@@ -194,15 +195,20 @@ export function runAnomalyDetectionAgent(
           ? 'risk'
           : 'normal';
 
-    // 6. Latency vs M/M/1 theoretical latency (with absolute ms floor to protect sub-ms fiber/FH links)
+    // 6. Latency vs M/M/1 theoretical latency (with absolute ms floor to protect sub-ms radio links)
     const latMissing = missing.has('latency_ms');
     const latDelta = m.latency_ms - theo.theoretical_latency_ms;
     const latRatio = m.latency_ms / Math.max(theo.theoretical_latency_ms, 0.5);
+    // Where the expected latency already exceeds the risk threshold (2G data: ~100 ms),
+    // the absolute thresholds apply to the excess over it
+    const latBase = theo.theoretical_latency_ms >= th.latency_risk_ms ? theo.theoretical_latency_ms : 0;
     const latStatus: HealthLevel = latMissing
       ? 'normal'
-      : m.latency_ms >= th.latency_critique_ms || (latDelta >= 15 && latRatio >= 3.0)
+      : m.latency_ms - latBase >= th.latency_critique_ms || (latDelta >= 15 && latRatio >= 3.0)
         ? 'critique'
-        : m.latency_ms >= th.latency_risk_ms || (latDelta >= 8 && latRatio >= 2.0) || pLat >= th.latency_risk_ms + 7
+        : m.latency_ms - latBase >= th.latency_risk_ms ||
+            (latDelta >= 8 && latRatio >= 2.0) ||
+            pLat - latBase >= th.latency_risk_ms + 7
           ? 'risk'
           : 'normal';
 
@@ -320,8 +326,14 @@ export function runAnomalyDetectionAgent(
     }
 
     // Rule-based Telecom Root Cause Diagnosis (only on actually measured fields)
+    const isAccess = systemOf(node.tech_type) === 'acces_radio';
+    const radioUnit = isAccess ? 'RRU/AAU' : 'ODU';
     if (txStatus !== 'normal' && rxStatus !== 'normal') {
-      rootCauses.push('Dégradation émetteur Tx (amplificateur HPA / laser SFP vieillissant ou surchauffe)');
+      rootCauses.push(
+        isAccess
+          ? 'Dégradation émetteur Tx (amplificateur de puissance de la RRU/AAU vieillissant, surchauffe ou ROS/VSWR élevé)'
+          : 'Dégradation émetteur Tx (amplificateur HPA de l’ODU vieillissant ou surchauffe)'
+      );
       anomalies.push({
         rule_id: 'RULE-TX-01',
         code: 'TX_PA_DROP',
@@ -333,17 +345,20 @@ export function runAnomalyDetectionAgent(
       });
       actions.push({
         priority: levelToPriority(txStatus),
-        action: `Remplacer / inspecter le module émetteur (SFP/ODU) sur ${node.node_id} et contrôler la température.`,
-        command: `NMS> diagnostic tx-power --node ${node.node_id} --check-sfp --temp-threshold 65`,
+        action: `Inspecter / remplacer l’unité radio (${radioUnit}) sur ${node.node_id}, contrôler la température${isAccess ? ' et le ROS (VSWR) du feeder' : ''}.`,
+        command: `NMS> diagnostic tx-power --node ${node.node_id} --unit ${isAccess ? 'rru' : 'odu'} --temp-threshold 65`,
         eta_before_failure_min: node.time_to_critical_min,
         expected_impact: 'Restaure +3 à +5 dB de bilan de liaison et élimine le risque de coupure brute.',
       });
     } else if (rxStatus !== 'normal' && txStatus === 'normal') {
-      const isStorm = node.rx_drift_db_per_h < -0.5;
+      // Rain attenuation matters on microwave links only (negligible below 6 GHz)
+      const isStorm = !isAccess && node.rx_drift_db_per_h < -0.5;
       rootCauses.push(
         isStorm
           ? 'Affaiblissement propagatif rapide (pluie intense ITU-R / fading multipath ou obstruction Fresnel)'
-          : 'Désalignement d’antenne, perte connectique RF ou courbure fibre optique'
+          : isAccess
+            ? 'Perte sur le trajet RF : tilt ou azimut d’antenne modifié, connecteur ou jarretière RF dégradé, obstruction'
+            : 'Désalignement d’antenne, perte connectique RF (guide d’onde, connecteur) ou obstruction de la zone de Fresnel'
       );
       anomalies.push({
         rule_id: 'RULE-RX-01',
@@ -356,10 +371,14 @@ export function runAnomalyDetectionAgent(
       });
       actions.push({
         priority: levelToPriority(rxStatus),
-        action: isStorm
-          ? `Activer la modulation adaptative (ACM) et basculer le trafic critique sur un lien de secours.`
-          : `Planifier une vérification de pointage antenne / réflectométrie OTDR sur ${node.node_id}.`,
-        command: `NMS> acm set --node ${node.node_id} --mode robust --fallback QPSK && check-link`,
+        action: isAccess
+          ? `Vérifier tilt/azimut d’antenne, connecteurs et ROS (VSWR) sur ${node.node_id}.`
+          : isStorm
+            ? `Activer la modulation adaptative (ACM) et basculer le trafic critique sur un lien de secours.`
+            : `Planifier une vérification du pointage d’antenne et des connecteurs RF sur ${node.node_id}.`,
+        command: isAccess
+          ? `NMS> check-vswr --node ${node.node_id} && check-antenna-tilt`
+          : `NMS> acm set --node ${node.node_id} --mode robust --fallback QPSK && check-link`,
         eta_before_failure_min: node.time_to_critical_min,
         expected_impact: 'Maintient la disponibilité au-dessus de 99,9% malgré le fading.',
       });

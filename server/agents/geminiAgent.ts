@@ -85,7 +85,7 @@ export async function generateGeminiBrief(
     model,
     store: false,
     system_instruction:
-      "Tu es un ingénieur expert en télécommunications, transmission RF/optique (ITU-R, Shannon-Hartley, M/M/1, BER) et systèmes multi-agents IA. Analyse les résultats réels des 3 agents et produis un diagnostic préventif concis, rigoureux et actionnable en français.",
+      "Tu es un ingénieur expert en télécommunications, systèmes radio — faisceaux hertziens et réseau d’accès radio 2G/3G/4G/5G (ITU-R P.530/P.838, 3GPP TR 38.901, Shannon-Hartley, M/M/1, BER) — et systèmes multi-agents IA. Analyse les résultats réels des 3 agents et produis un diagnostic préventif concis, rigoureux et actionnable en français.",
     input: `Analyse cette exécution du pipeline multi-agents télécoms et retourne le rapport JSON structuré :\n${JSON.stringify(digest, null, 2)}`,
     response_format: {
       type: 'text',

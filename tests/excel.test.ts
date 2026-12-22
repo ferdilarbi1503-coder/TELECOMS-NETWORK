@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import { ExcelImportError, ingestExcelWorkbook, normalizeSeverity } from '../server/agents/excelIngest.js';
-import { detectEquipment, observationsFromEntries } from '../server/agents/equipmentDetection.js';
+import { detectEquipment, observationsFromEntries, restrictToRadio } from '../server/agents/equipmentDetection.js';
 import { runLogTrainingAgent } from '../server/agents/logTrainingAgent.js';
 
 type Cell = string | number | null | { date: string };
@@ -160,68 +160,112 @@ test('equipment detection from measurements alone stays honest about weak clues'
   assert.ok(obs.length > 0 && obs.every((o) => o.tech_hint));
 });
 
-// Layout of the Zenodo 7003755 export (China Mobile / Huawei 5G core): Chinese headers,
-// enumerations serialised as "{name=…, id=…}", alarm text as CDATA JSON, KPIs in long format.
-test('Excel import reads Chinese operator exports (alarms, inventory, long-format KPIs)', () => {
+test('radio scope: generations from bands and element types, the rest out of scope', () => {
+  const eq = detectEquipment([
+    { node_id: 'S1', frequency_ghz: 0.935 },
+    { node_id: 'S2', frequency_ghz: 2.14 },
+    { node_id: 'S3', frequency_ghz: 3.6 },
+    { node_id: 'S4', frequency_ghz: 80 },
+    { node_id: 'S5', ne_type: 'NodeB' },
+    { node_id: 'S6', model: 'Flexi Multiradio 10' },
+    { node_id: 'S7', frequency_ghz: 193_100 },
+    { node_id: 'X', sys_descr: 'Cisco IOS XR Software, ASR9K' },
+  ]);
+  const by = (id: string) => eq.find((e) => e.node_id === id)!;
+  assert.equal(by('S1').tech_type, 'gsm_900');
+  assert.equal(by('S2').tech_type, 'umts_2100');
+  assert.equal(by('S3').tech_type, 'nr_5g_3500');
+  assert.equal(by('S4').tech_type, 'mmwave_60ghz');
+  assert.equal(by('S4').system, 'faisceau_hertzien');
+  assert.equal(by('S5').tech_type, 'umts_2100', 'NodeB without e/g is 3G');
+  assert.deepEqual([by('S6').system, by('S6').tech_type, by('S6').vendor], ['acces_radio', null, 'Nokia (Alcatel-Lucent)']);
+  assert.match(by('S7').out_of_scope ?? '', /optique/);
+  assert.equal(by('X').out_of_scope, 'routeur ou commutateur IP');
+
+  const entries = [{ node_id: 'S1' }, { node_id: 'x' }, { node_id: 'S7' }];
+  const scoped = restrictToRadio(eq, entries, [{ node_id: 'X ' }, { node_id: 'S3' }]);
+  assert.deepEqual(scoped.entries, [{ node_id: 'S1' }]);
+  assert.deepEqual(scoped.alarms, [{ node_id: 'S3' }]);
+  assert.match(scoped.warning ?? '', /2 équipement\(s\) hors périmètre radio/);
+});
+
+// Layout of a Huawei northbound (U2000/U2020) radio export: Chinese headers, enumerations
+// serialised as "{name=…, id=…}", alarm text as CDATA JSON, KPIs in long format. A core
+// network element in the same export is listed as out of scope and left out of the analysis.
+const SMF = 'APP-HDNNBOzjSMF006BHW-01AHW012';
+
+test('Excel import reads Chinese radio exports (alarms, inventory, long-format KPIs)', () => {
   const cdata = (status: number) =>
-    `<![CDATA[{"alarmType":"业务质量","addInfo":"告警源:pod-1","alarmStatus":${status}}]]>`;
+    `<![CDATA[{"alarmType":"设备告警","addInfo":"告警源:RRU-1","alarmStatus":${status}}]]>`;
   const alarmsBuf = buildWorkbook({
     Sheet1: [
       ['告警流水号', '告警标题', '网元名称', '告警发生时间', '告警级别', '告警正文', '设备厂家'],
-      ['1', 'PFCP链路故障', 'APP-HDNNBOzjSMF006BHW-01AHW012', '2022-08-17 00:45:04', '{name=二级告警, id=2}', cdata(1), '华为'],
-      ['2', '平均PDU会话数波动大于历史同期30%', 'APP-HDNNBOzjSMF006BHW-01AHW012', '2022-08-17 01:00:00', "{'name': '三级告警', 'id': 3}", cdata(0), '华为'],
+      ['1', '小区退服告警', 'eNodeB-ORAN-0101', '2022-08-17 00:45:04', '{name=二级告警, id=2}', cdata(1), '华为'],
+      ['2', '射频单元驻波告警', 'gNodeB-ORAN-0207', '2022-08-17 01:00:00', "{'name': '三级告警', 'id': 3}", cdata(0), '华为'],
+      ['3', 'PFCP链路故障', SMF, '2022-08-17 01:10:00', '{name=二级告警, id=2}', cdata(1), '华为'],
     ],
   });
   const a = ingestExcelWorkbook(alarmsBuf, 'alarm information.xlsx');
   assert.equal(a.report.sheets[0].kind, 'alarms');
-  assert.equal(a.alarms.length, 2);
+  assert.equal(a.alarms.length, 2, 'the core element’s alarm is not analysed');
+  assert.ok(a.report.warnings.some((w) => w.includes('hors périmètre radio') && w.includes(SMF)));
   const [first, second] = a.alarms;
   assert.equal(first.severity, 'major');
   assert.equal(first.raised_at, '2022-08-17T00:45:04.000Z');
-  assert.equal(first.code, 'PFCP链路故障');
-  assert.equal(first.description, '业务质量 — 告警源:pod-1');
-  assert.equal(first.service_affecting, true);
+  assert.equal(first.code, '小区退服告警');
+  assert.equal(first.description, '设备告警 — 告警源:RRU-1');
+  assert.equal(first.service_affecting, true, '退服 = cell out of service');
   assert.equal(first.active, true);
   assert.equal(second.severity, 'minor');
   assert.equal(second.active, false, 'alarmStatus 0 in the CDATA record means cleared');
   assert.equal(second.service_affecting, false);
+  assert.equal(a.equipment.find((e) => e.node_id === 'gNodeB-ORAN-0207')!.tech_type, 'nr_5g_3500');
 
   const invBuf = buildWorkbook({
     Sheet1: [
       ['网元名称', '网元型号', '网元类型', '设备IP', '设备厂家'],
-      ['APP-HDNNBOzjSMF006BHW-01AHW012', '5G ToC', 'SMF', null, '华为'],
+      ['eNodeB-ORAN-0101', 'BTS3900', 'eNodeB', null, '华为'],
+      ['SITE-ORAN-0300', 'BBU5900', null, null, '华为'],
+      [SMF, '5G ToC', 'SMF', null, '华为'],
     ],
   });
   const inv = ingestExcelWorkbook(invBuf, 'network element information.xlsx');
   assert.equal(inv.report.sheets[0].kind, 'inventory');
-  const smf = inv.equipment[0];
-  assert.equal(smf.vendor, 'Huawei');
-  assert.equal(smf.network_function, 'SMF');
+  const enb = inv.equipment.find((e) => e.node_id === 'eNodeB-ORAN-0101')!;
+  assert.equal(enb.vendor, 'Huawei');
+  assert.equal(enb.tech_type, 'lte_1800');
+  assert.equal(enb.system, 'acces_radio');
+  assert.equal(enb.confidence, 'élevé');
+  const bbu = inv.equipment.find((e) => e.node_id === 'SITE-ORAN-0300')!;
+  assert.equal(bbu.system, 'acces_radio', 'a BBU serves several generations');
+  assert.equal(bbu.tech_type, null);
+  const smf = inv.equipment.find((e) => e.node_id === SMF)!;
+  assert.equal(smf.out_of_scope, 'cœur de réseau (SMF)');
   assert.equal(smf.tech_type, null, '"5G ToC" on an SMF must not be read as 5G radio');
-  assert.equal(smf.confidence, 'élevé');
+  assert.equal(inv.equipment[inv.equipment.length - 1].node_id, SMF, 'out-of-scope equipment is listed last');
 
   const kpiBuf = buildWorkbook({
     Sheet0: [
       ['设备名称', '指标名称', '指标值', '时间戳'],
-      ['APP-HDNNBOzjSMF006BHW-01AHW012', 'PDU会话建立成功次数', '5753', '1660714200000'],
-      ['APP-HDNNBOzjSMF006BHW-01AHW012', 'PDU会话建立成功次数', '5801', '1660716000000'],
-      ['APP-HDNNBOzjSMF006BHW-01AHW012', 'Function值', 'n/a', '1660716000000'],
+      ['eNodeB-ORAN-0101', 'RRC连接建立成功率', '99.2', '1660714200000'],
+      ['eNodeB-ORAN-0101', 'RRC连接建立成功率', '98.7', '1660716000000'],
+      ['eNodeB-ORAN-0101', 'Function值', 'n/a', '1660716000000'],
+      [SMF, 'PDU会话建立成功次数', '5753', '1660714200000'],
     ],
   });
   const k = ingestExcelWorkbook(kpiBuf, 'performance metrics.xlsx');
   assert.equal(k.report.sheets[0].kind, 'kpi');
-  assert.equal(k.entries.length, 0, 'session counters are not radio measurements and are never imputed');
-  assert.equal(k.kpis.length, 2);
+  assert.equal(k.entries.length, 0, 'success rates are not radio measurements and are never imputed');
+  assert.equal(k.kpis.length, 2, 'the core element’s KPI is dropped');
   assert.deepEqual(k.kpis[0], {
-    node_id: 'APP-HDNNBOzjSMF006BHW-01AHW012',
+    node_id: 'eNodeB-ORAN-0101',
     timestamp: '2022-08-17T05:30:00.000Z',
-    name: 'PDU会话建立成功次数',
-    value: 5753,
+    name: 'RRC连接建立成功率',
+    value: 99.2,
   });
   assert.ok(k.report.warnings.some((w) => w.includes('non numérique')));
   assert.ok(!k.report.warnings.some((w) => w.includes('fuseau')), 'epoch times are already UTC');
-  assert.equal(k.equipment[0].network_function, 'SMF');
-  assert.equal(k.equipment[0].kpi_samples, 2);
+  assert.equal(k.equipment.find((e) => e.node_id === 'eNodeB-ORAN-0101')!.kpi_samples, 2);
 });
 
 test('long-format sheets turn known radio indicators into measurements', () => {
