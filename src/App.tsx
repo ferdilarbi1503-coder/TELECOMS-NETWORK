@@ -3,6 +3,7 @@ import {
   Antenna,
   FileText,
   LayoutDashboard,
+  Radar,
   RadioTower,
   RefreshCw,
   ScrollText,
@@ -28,6 +29,7 @@ import { Agent3AnomaliesView } from './components/Agent3AnomaliesView';
 import { DashboardPanel } from './components/DashboardPanel';
 import { FailurePredictionView } from './components/FailurePredictionView';
 import { FinalReportModal } from './components/FinalReportModal';
+import { SupervisionView, TopInterventions } from './components/SupervisionView';
 import { EquipmentLogsModal } from './components/EquipmentLogsModal';
 import { stripBom, validateCsvClient } from './utils/csvValidation';
 import {
@@ -37,10 +39,11 @@ import {
   postExcelUpload,
 } from './utils/excelUpload';
 
-type TabId = 'overview' | 'agent1' | 'agent2' | 'agent3' | 'prediction';
+type TabId = 'overview' | 'supervision' | 'agent1' | 'agent2' | 'agent3' | 'prediction';
 
 const NAV_ITEMS: { id: TabId; label: string; icon: LucideIcon }[] = [
   { id: 'overview', label: 'Tableau de bord', icon: LayoutDashboard },
+  { id: 'supervision', label: 'Superviseur', icon: Radar },
   { id: 'agent1', label: 'Équipements & mesures', icon: RadioTower },
   { id: 'agent2', label: 'Bilan de liaison', icon: Antenna },
   { id: 'agent3', label: 'Anomalies & alertes', icon: ShieldAlert },
@@ -344,6 +347,10 @@ export default function App() {
   };
 
   const isModalOpen = Boolean((showReport && pipeline) || showLogsModal);
+  // The supervisor depends on measurements, alarms and anomaly thresholds: reload when any changes
+  const supervisionKey = pipeline
+    ? `${pipeline.agent1.source_name}|${pipeline.agent1.training.trained_at}|${pipeline.agent3.evaluated_at}|${excelImportCount}`
+    : '';
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
@@ -491,61 +498,14 @@ export default function App() {
               onOpenPrediction={() => setActiveTab('prediction')}
             />
 
-            {/* Priority Action Table */}
-            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-                <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-slate-900">
-                    Interventions préventives prioritaires
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('agent3')}
-                    className="text-xs text-blue-700 hover:underline cursor-pointer"
-                  >
-                    Voir toutes les anomalies
-                  </button>
-                </div>
-                <div className="divide-y divide-slate-100">
-                  {pipeline.agent3.assessments.slice(0, 6).map((a) => {
-                    const meta = statusStyle(a.status);
-                    return (
-                      <div
-                        key={a.node_id}
-                        className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-                      >
-                        <div className="space-y-0.5">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono font-semibold text-slate-900">
-                              {a.node_id}
-                            </span>
-                            <span aria-hidden="true" className="text-slate-300">
-                              ·
-                            </span>
-                            <span className={meta.textClass}>
-                              {meta.glyph} {meta.label}
-                            </span>
-                            <span aria-hidden="true" className="text-slate-300">
-                              ·
-                            </span>
-                            <span className="text-slate-500 font-mono">
-                              Score {a.severity_score.toFixed(0)}/100
-                            </span>
-                          </div>
-                          <div className="text-slate-600">{a.root_causes[0]}</div>
-                        </div>
-                        <div className="text-right shrink-0 font-mono text-[11px] text-slate-500">
-                          {a.time_to_critical_min !== null
-                            ? `ETA seuil : ${a.time_to_critical_min} min`
-                            : 'Pas de dérive critique'}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
+            <TopInterventions
+              refreshKey={supervisionKey}
+              onOpen={() => setActiveTab('supervision')}
+            />
           </div>
         )}
+
+        {pipeline && activeTab === 'supervision' && <SupervisionView refreshKey={supervisionKey} />}
 
         {pipeline && activeTab === 'agent1' && (
           <Agent1LogsView

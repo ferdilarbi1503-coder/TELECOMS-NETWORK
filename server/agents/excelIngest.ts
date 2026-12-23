@@ -106,7 +106,15 @@ const LONG_ALIASES = {
 const MAX_KPI_SAMPLES = 200_000;
 
 const METRIC_FIELDS = (Object.keys(MEASUREMENT_ALIASES) as (keyof typeof MEASUREMENT_ALIASES)[]).filter(
-  (f) => f !== 'node_id' && f !== 'timestamp' && f !== 'tech_type'
+  (f) =>
+    f !== 'node_id' &&
+    f !== 'timestamp' &&
+    f !== 'tech_type' &&
+    // Site coordinates describe where the equipment is, not what it measures
+    f !== 'site_lat' &&
+    f !== 'site_lon' &&
+    f !== 'peer_lat' &&
+    f !== 'peer_lon'
 );
 
 type AliasTable = Record<string, readonly string[]>;

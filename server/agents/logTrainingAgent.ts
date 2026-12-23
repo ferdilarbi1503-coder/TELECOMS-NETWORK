@@ -236,6 +236,10 @@ export const MEASUREMENT_ALIASES = {
   frequency_ghz: ['frequencyghz', 'frequency', 'freq', 'freqghz', 'frequence'],
   bandwidth_mhz: ['bandwidthmhz', 'bandwidth', 'bw', 'bande', 'channelwidth'],
   modulation: ['modulation', 'mod', 'qam', 'acm'],
+  site_lat: ['sitelat', 'lat', 'latitude', 'site0lat', 'sitealat', 'lata', 'nelat', 'gpslat'],
+  site_lon: ['sitelon', 'lon', 'lng', 'longitude', 'site0lon', 'sitealon', 'lona', 'nelon', 'gpslon'],
+  peer_lat: ['site1lat', 'siteblat', 'latb', 'farendlat', 'remotelat'],
+  peer_lon: ['site1lon', 'siteblon', 'lonb', 'farendlon', 'remotelon'],
 } as const satisfies Record<string, readonly string[]>;
 
 const A: Record<keyof typeof MEASUREMENT_ALIASES, readonly string[]> = MEASUREMENT_ALIASES;
@@ -247,6 +251,30 @@ function defaultNominalForTech(tech: TechPresetId) {
   if (tech === 'nr_5g_3500') return { tx: 43, rx: -72, cap: 1000 };
   if (tech === 'mmwave_60ghz') return { tx: 20, rx: -52, cap: 1000 };
   return { tx: 24, rx: -41, cap: 420 };
+}
+
+/** Site coordinates in decimal degrees; a pair is kept only when both values are valid. */
+function coordinates(
+  obj: Record<string, unknown>
+): Pick<EquipmentLogEntry, 'site_lat' | 'site_lon' | 'peer_lat' | 'peer_lon'> {
+  const num = (aliases: readonly string[]) => {
+    const raw = pickField(obj, aliases);
+    const v = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw.trim().replace(',', '.')) : NaN;
+    return raw === '' || raw === null || raw === undefined ? NaN : v;
+  };
+  const pair = (latAliases: readonly string[], lonAliases: readonly string[]) => {
+    const lat = num(latAliases);
+    const lon = num(lonAliases);
+    return Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat === 0 && lon === 0)
+      ? { lat, lon }
+      : null;
+  };
+  const a = pair(A.site_lat, A.site_lon);
+  const b = pair(A.peer_lat, A.peer_lon);
+  return {
+    ...(a ? { site_lat: a.lat, site_lon: a.lon } : {}),
+    ...(b ? { peer_lat: b.lat, peer_lon: b.lon } : {}),
+  };
 }
 
 export function mapRawObjectToEntry(obj: Record<string, unknown>, idx: number): EquipmentLogEntry | null {
@@ -396,6 +424,7 @@ export function mapRawObjectToEntry(obj: Record<string, unknown>, idx: number): 
     frequency_ghz: freqParsed ? Number(Math.max(0.1, freqParsed.value).toFixed(4)) : undefined,
     bandwidth_mhz: bwParsed ? Number(Math.max(0.1, bwParsed.value).toFixed(3)) : undefined,
     modulation: modRaw !== undefined ? normalizeModulation(modRaw) : undefined,
+    ...coordinates(obj),
     missing_fields: missingFields,
     outlier_flags: outlierFlags,
     unit_conversions: unitConversions,

@@ -54,6 +54,12 @@ export interface EquipmentLogEntry {
   frequency_ghz?: number;
   bandwidth_mhz?: number;
   modulation?: ModulationOrder;
+  /** Site position (WGS84 degrees), when the source gives it; for a link, its A end. */
+  site_lat?: number;
+  site_lon?: number;
+  /** Far end of a microwave link, when the source gives it. */
+  peer_lat?: number;
+  peer_lon?: number;
   missing_fields?: string[];
   outlier_flags?: string[];
   unit_conversions?: string[];
@@ -729,3 +735,121 @@ export interface EquipmentLogsFeedResponse {
   entries: EquipmentLogStreamEntry[];
 }
 
+
+// ===========================================================================
+// Radio supervisor: degradations, congestion, interference, causes, actions, priorities
+// ===========================================================================
+
+export type SupervisionTeam =
+  | 'Transmission (FH)'
+  | 'Radio (RAN)'
+  | 'Optimisation radio'
+  | 'Planification fréquences'
+  | 'Énergie & site'
+  | 'NOC (supervision)';
+
+export interface DegradationTrend {
+  metric: 'rx_power_dbm' | 'snr_db';
+  label: string;
+  current: number;
+  /** Change per hour from a least-squares fit over the recent window. */
+  slope_per_h: number;
+  /** Critical level (Rx sensitivity or SNR threshold) and hours left before reaching it. */
+  critical_level: number;
+  eta_h: number | null;
+  unit: string;
+}
+
+export interface SupervisionDegradation {
+  state: 'en_panne' | 'degradation' | 'stable' | 'non_evalue';
+  summary: string;
+  /** Earliest time before a critical level is reached, in hours. */
+  eta_h: number | null;
+  trends: DegradationTrend[];
+}
+
+export interface SupervisionCongestion {
+  state: 'congestionne' | 'risque' | 'normal' | 'non_mesure';
+  summary: string;
+  load_pct: number | null;
+  /** Load forecast at the end of the measurement forecast horizon. */
+  forecast_load_pct: number | null;
+}
+
+export interface SupervisionInterference {
+  state: 'inter_sites' | 'suspecte' | 'aucune' | 'non_evaluable';
+  summary: string;
+  /** Neighbouring sites on the same band showing the same signature. */
+  neighbours: string[];
+}
+
+export interface ProbableCause {
+  id: string;
+  label: string;
+  confidence: 'élevée' | 'moyenne' | 'faible';
+  evidence: string[];
+}
+
+export interface CorrectiveAction {
+  id: string;
+  cause_id: string;
+  action: string;
+  team: SupervisionTeam;
+  urgency: 'immédiate' | 'sous 24 h' | 'planifiée' | 'surveillance';
+}
+
+export interface PriorityFactor {
+  label: string;
+  points: number;
+}
+
+export interface SupervisedNode {
+  node_id: string;
+  system: RadioSystem | null;
+  tech_label: string | null;
+  /** What the diagnosis rests on: measurements, alarms, or both. */
+  data_basis: ('mesures' | 'alarmes')[];
+  degradation: SupervisionDegradation;
+  congestion: SupervisionCongestion;
+  interference: SupervisionInterference;
+  causes: ProbableCause[];
+  actions: CorrectiveAction[];
+  failure_probability: number | null;
+  active_alarms: number;
+  priority: {
+    score: number;
+    level: 'P1' | 'P2' | 'P3' | 'P4';
+    rank: number;
+    factors: PriorityFactor[];
+  };
+}
+
+export interface InterferenceCluster {
+  nodes: string[];
+  band_ghz: number;
+  max_distance_km: number;
+  summary: string;
+}
+
+export interface SupervisionResponse {
+  generated_at: string;
+  source_name: string;
+  horizon_h: number;
+  /** How neighbouring sites are found: from site coordinates, or not at all. */
+  neighbour_basis: 'coordonnées' | 'aucune';
+  neighbour_radius_km: number;
+  counts: {
+    nodes: number;
+    p1: number;
+    p2: number;
+    degrading: number;
+    failed: number;
+    congested: number;
+    congestion_risk: number;
+    interference: number;
+    interference_not_assessable: number;
+  };
+  clusters: InterferenceCluster[];
+  notes: string[];
+  nodes: SupervisedNode[];
+}

@@ -19,6 +19,7 @@ import type {
   EquipmentLogEntry,
   ExcelUploadResponse,
   FailurePredictionResponse,
+  SupervisionResponse,
   FullPipelineResult,
   HealthResponse,
   SnmpStatusResponse,
@@ -50,6 +51,7 @@ import {
 } from './server/agents/anomalyDetectionAgent.js';
 import { generateGeminiBrief, isGeminiConfigured } from './server/agents/geminiAgent.js';
 import { runFailurePrediction } from './server/agents/failurePredictionAgent.js';
+import { runSupervisor } from './server/agents/supervisorAgent.js';
 import { buildDashboard, buildMaintenanceWorkbook, type ReportState } from './server/reports/maintenanceReport.js';
 import {
   ExcelImportError,
@@ -716,6 +718,25 @@ async function startServer() {
 
   app.get('/api/prediction', (req, res) => {
     res.json(predictionFor(horizonOf(req.query.horizon_h)));
+  });
+
+  const supervisionFor = (horizon: number): SupervisionResponse => {
+    // Optional: distance under which two sites are neighbours (default 10 km)
+    const radius = Number(process.env.NEIGHBOUR_RADIUS_KM);
+    return runSupervisor({
+      sourceName: agent1State.source_name,
+      entries: rawLogEntries,
+      agent1: agent1State,
+      agent3: agent3State,
+      alarms: radioAlarms(),
+      prediction: predictionFor(horizon),
+      equipment: detectEquipment(currentObservations, currentAlarms),
+      neighbourRadiusKm: Number.isFinite(radius) && radius > 0 ? radius : undefined,
+    });
+  };
+
+  app.get('/api/supervision', (req, res) => {
+    res.json(supervisionFor(horizonOf(req.query.horizon_h)));
   });
 
   const reportState = (horizon: number): ReportState => ({

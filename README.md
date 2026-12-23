@@ -1,11 +1,13 @@
-# Telecom Predictive Simulation System
+# Supervision Intelligente du Réseau Radio
 
-Plateforme web multi-agents pour la maintenance préventive des **systèmes radio** :
+Plateforme web de supervision et de maintenance préventive des **systèmes radio** :
 
 - **faisceaux hertziens** : FH de 6 à 50 GHz, et mmWave / E-band de 50 à 100 GHz ;
 - **réseau d'accès radio** : stations de base 2G (GSM), 3G (UMTS), 4G (LTE) et 5G (NR).
 
 Elle lit les mesures et les alarmes des équipements (import Excel ou CSV, collecte SNMP). Elle les compare à un bilan de liaison théorique et classe chaque équipement en **normal**, **risque** ou **critique**, avec des actions préventives. Elle estime aussi le risque de panne à quelques heures.
+
+Le **superviseur radio** réunit ces analyses pour l'équipe Télécom. Il détecte les dégradations avant la panne, les cellules et liaisons qui vont saturer et le brouillage entre sites voisins. Il donne les causes probables avec leurs preuves, propose des actions correctives et classe les interventions par priorité (voir « Superviseur radio »).
 
 Les équipements hors de ce périmètre sont reconnus et listés comme « hors périmètre », mais exclus des analyses : cœur de réseau (MME, SMF, AMF…), transport optique (fibre, DWDM, SDH) et routeurs IP.
 
@@ -233,15 +235,16 @@ Le modèle ne voit que les alarmes, ni les mesures radio ni les KPI. Une panne q
 
 ### Tableau de bord et rapport de maintenance
 
-**Vue d'ensemble.** La vue d'ensemble s'ouvre sur un tableau de bord qui montre :
+**Tableau de bord.** Le premier onglet montre :
 - les alarmes actives, dont les critiques et majeures, et celles à impact service ;
 - les équipements à risque de panne élevé à 6 h ;
 - les équipements détectés, par technologie radio, avec ceux hors périmètre ;
 - un histogramme des alarmes par heure (historique de 3 jours ou moins) ou par jour, empilé par sévérité. Il a une info-bulle au survol et une vue tableau ;
 - les équipements au risque de panne le plus élevé ;
-- les équipements les plus en alarme.
+- les équipements les plus en alarme ;
+- les six interventions les plus prioritaires du superviseur radio.
 
-**Rapport final.** Le bouton « Rapport final » ajoute une section « Alarmes et prédiction de pannes », imprimable en PDF par le navigateur. Son bouton **Export Excel** télécharge un classeur de 5 onglets :
+**Rapport.** Le bouton « Rapport » ajoute une section « Alarmes et prédiction de pannes », imprimable en PDF par le navigateur. Son bouton **Export Excel** télécharge un classeur de 5 onglets :
 
 | Onglet | Contenu |
 |---|---|
@@ -252,6 +255,28 @@ Le modèle ne voit que les alarmes, ni les mesures radio ni les KPI. Une panne q
 | Prédiction de pannes | Méthode, période d'entraînement et de test, scores comparés à la règle naïve, poids du modèle, remarques |
 
 Les textes venant des fichiers importés sont écrits comme du texte et jamais comme des formules Excel.
+
+### Superviseur radio
+
+L'onglet « Superviseur » ([server/agents/supervisorAgent.ts](server/agents/supervisorAgent.ts)) fait le diagnostic de chaque équipement radio à partir des mesures, des alarmes, du bilan théorique et du risque de panne appris. Le tableau de bord en reprend les six interventions les plus prioritaires.
+
+| Fonction | Méthode |
+|---|---|
+| Dégradation avant la panne | Tendance du niveau reçu et du SNR sur les 2 dernières heures (moindres carrés). Une tendance compte seulement si elle dépasse le bruit de mesure. Le temps restant avant le seuil critique (sensibilité du récepteur, SNR critique) est calculé. Une dégradation est signalée si ce seuil est atteint en moins de 24 h. Un équipement sans mesure peut aussi être signalé si le modèle de prédiction l'estime à risque élevé. |
+| Congestion | Charge mesurée (débit / capacité) et charge prévue à l'horizon de la prévision, comparées aux seuils réglables de l'onglet Anomalies (78 % et 92 % par défaut). Sans débit mesuré, la congestion n'est évaluée que par les alarmes de charge. |
+| Brouillage | Signature d'un brouillage : le SNR baisse d'au moins 3 dB alors que le niveau reçu reste stable (à ±1,5 dB). Il y a **brouillage entre sites voisins** quand plusieurs sites voisins sur la même bande (à 5 % près) ont cette signature en même temps. |
+| Causes probables | Règles appliquées aux mesures et aux alarmes, avec un niveau de confiance et la preuve chiffrée de chaque cause : coupure, pluie (baisse du niveau reçu commune aux liaisons voisines), désalignement (baisse limitée à un seul bond), émetteur (baisse de la puissance émise), brouillage, congestion, problème thermique, alimentation, antenne, défaut matériel. |
+| Actions correctives | Une ou plusieurs actions par cause, adaptées au système (FH ou accès radio), avec l'équipe concernée et l'urgence. Une intervention immédiate n'est proposée que pour une cause de confiance élevée. |
+| Priorité | Score de 0 à 100, somme de facteurs affichés : seuil franchi (+60), dégradation selon le délai (+15 à +40), risque de panne appris (jusqu'à +25), congestion, brouillage, écart au bilan théorique, alarmes actives. Niveaux : P1 ≥ 60 (immédiate), P2 ≥ 35 (sous 24 h), P3 ≥ 15 (planifiée), P4 (surveillance). |
+
+**Sites voisins.** Ils sont trouvés seulement à partir des coordonnées présentes dans la source : colonnes `site_lat` / `site_lon`, `latitude` / `longitude`, ou `site_0_lat` / `site_1_lat` pour les deux extrémités d'une liaison. Pour une liaison, la position retenue est le milieu du bond. Deux sites sont voisins à moins de 10 km (variable d'environnement `NEIGHBOUR_RADIUS_KM`). Sans coordonnées, aucun voisinage n'est inventé : le brouillage reste « suspecté » sans être localisé.
+
+**Référence d'une baisse.** Une baisse est mesurée par rapport au début de l'historique. Elle l'est aussi par rapport au niveau théorique, mais seulement si les paramètres de la liaison sont tous connus. Sinon, des gains d'antenne pris par défaut fausseraient la comparaison.
+
+**Limites.**
+- Les actions sont des propositions pour l'équipe : rien n'est envoyé aux équipements.
+- Le brouillage n'est pas évaluable sans SNR mesuré. C'est le cas des liaisons OpenRainER, qui ne mesurent que le niveau reçu.
+- Le jeu intégré place ses sites à des positions fictives et contient deux cellules 5G voisines qui se brouillent, pour montrer la détection entre sites.
 
 ## Limites connues
 
@@ -273,6 +298,7 @@ Les textes venant des fichiers importés sont écrits comme du texte et jamais c
 | GET | `/api/dashboard` | Données du tableau de bord (alarmes par sévérité et dans le temps, équipements, risque de panne ; `horizon_h`, défaut 6) |
 | GET | `/api/report/maintenance.xlsx` | Rapport de maintenance préventive en Excel (`horizon_h`, défaut 6) |
 | GET | `/api/prediction` | Risque de panne par équipement, évaluation et poids du modèle (`horizon_h`, 1 à 72, défaut 6) |
+| GET | `/api/supervision` | Superviseur radio : dégradations, congestion, brouillage, causes probables, actions proposées et priorités (`horizon_h` du risque de panne, défaut 6) |
 | GET | `/api/agents/presets` | Préréglages des 6 technologies radio |
 | GET | `/api/snmp/status` | État de la collecte SNMP (équipements, dernières valeurs, traps), sans aucun secret |
 | POST | `/api/snmp/start` | Démarre la collecte SNMP selon `config/snmp.json` |

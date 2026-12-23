@@ -10,6 +10,8 @@ export interface SampleProfile {
   bandwidth_mhz: number;
   tx_power_dbm: number;
   modulation: ModulationOrder;
+  /** Synthetic site position (latitude, longitude). */
+  site: [number, number];
   scenario:
     | 'normal'
     | 'rain_fade'
@@ -20,18 +22,20 @@ export interface SampleProfile {
 }
 
 export const DEFAULT_SAMPLE_PROFILES: SampleProfile[] = [
-  { node_id: 'FH-RABAT-01', tech_type: 'microwave_18ghz', distance_km: 8.5, frequency_ghz: 18, bandwidth_mhz: 56, tx_power_dbm: 24, modulation: 256, scenario: 'normal' },
-  { node_id: 'FH-CASA-02', tech_type: 'microwave_18ghz', distance_km: 12.0, frequency_ghz: 18, bandwidth_mhz: 56, tx_power_dbm: 24, modulation: 256, scenario: 'antenna_misalignment' },
-  { node_id: 'FH-TANGER-03', tech_type: 'microwave_18ghz', distance_km: 11.0, frequency_ghz: 18, bandwidth_mhz: 56, tx_power_dbm: 24, modulation: 64, scenario: 'rain_fade' },
-  { node_id: 'BTS-2G-01', tech_type: 'gsm_900', distance_km: 3.0, frequency_ghz: 0.9, bandwidth_mhz: 0.2, tx_power_dbm: 43, modulation: 4, scenario: 'normal' },
+  { node_id: 'FH-RABAT-01', site: [34.0209, -6.8416], tech_type: 'microwave_18ghz', distance_km: 8.5, frequency_ghz: 18, bandwidth_mhz: 56, tx_power_dbm: 24, modulation: 256, scenario: 'normal' },
+  { node_id: 'FH-CASA-02', site: [33.5731, -7.5898], tech_type: 'microwave_18ghz', distance_km: 12.0, frequency_ghz: 18, bandwidth_mhz: 56, tx_power_dbm: 24, modulation: 256, scenario: 'antenna_misalignment' },
+  { node_id: 'FH-TANGER-03', site: [35.7595, -5.8340], tech_type: 'microwave_18ghz', distance_km: 11.0, frequency_ghz: 18, bandwidth_mhz: 56, tx_power_dbm: 24, modulation: 64, scenario: 'rain_fade' },
+  { node_id: 'BTS-2G-01', site: [34.0331, -6.7985], tech_type: 'gsm_900', distance_km: 3.0, frequency_ghz: 0.9, bandwidth_mhz: 0.2, tx_power_dbm: 43, modulation: 4, scenario: 'normal' },
   // Access radio: downlink to a reference user, with a modulation the SNR supports
-  { node_id: 'NODEB-3G-01', tech_type: 'umts_2100', distance_km: 1.0, frequency_ghz: 2.1, bandwidth_mhz: 5, tx_power_dbm: 43, modulation: 4, scenario: 'tx_degradation' },
-  { node_id: 'ENB-4G-01', tech_type: 'lte_1800', distance_km: 0.8, frequency_ghz: 1.8, bandwidth_mhz: 20, tx_power_dbm: 46, modulation: 16, scenario: 'normal' },
-  { node_id: 'GNB-5G-01', tech_type: 'nr_5g_3500', distance_km: 0.3, frequency_ghz: 3.5, bandwidth_mhz: 100, tx_power_dbm: 43, modulation: 16, scenario: 'normal' },
-  { node_id: 'GNB-5G-02', tech_type: 'nr_5g_3500', distance_km: 0.3, frequency_ghz: 3.5, bandwidth_mhz: 100, tx_power_dbm: 43, modulation: 16, scenario: 'interference' },
-  { node_id: 'GNB-5G-03', tech_type: 'nr_5g_3500', distance_km: 0.25, frequency_ghz: 3.5, bandwidth_mhz: 100, tx_power_dbm: 43, modulation: 16, scenario: 'congestion' },
-  { node_id: 'MMW-LINK-01', tech_type: 'mmwave_60ghz', distance_km: 0.65, frequency_ghz: 60, bandwidth_mhz: 200, tx_power_dbm: 20, modulation: 64, scenario: 'normal' },
-  { node_id: 'MMW-LINK-02', tech_type: 'mmwave_60ghz', distance_km: 0.85, frequency_ghz: 60, bandwidth_mhz: 200, tx_power_dbm: 20, modulation: 64, scenario: 'rain_fade' },
+  { node_id: 'NODEB-3G-01', site: [33.9716, -6.8498], tech_type: 'umts_2100', distance_km: 1.0, frequency_ghz: 2.1, bandwidth_mhz: 5, tx_power_dbm: 43, modulation: 4, scenario: 'tx_degradation' },
+  { node_id: 'ENB-4G-01', site: [33.5950, -7.6187], tech_type: 'lte_1800', distance_km: 0.8, frequency_ghz: 1.8, bandwidth_mhz: 20, tx_power_dbm: 46, modulation: 16, scenario: 'normal' },
+  { node_id: 'GNB-5G-01', site: [33.5892, -7.6036], tech_type: 'nr_5g_3500', distance_km: 0.3, frequency_ghz: 3.5, bandwidth_mhz: 100, tx_power_dbm: 43, modulation: 16, scenario: 'normal' },
+  { node_id: 'GNB-5G-02', site: [33.5869, -7.6110], tech_type: 'nr_5g_3500', distance_km: 0.3, frequency_ghz: 3.5, bandwidth_mhz: 100, tx_power_dbm: 43, modulation: 16, scenario: 'interference' },
+  // Neighbour of GNB-5G-02 on the same band: the two cells interfere with each other
+  { node_id: 'GNB-5G-04', site: [33.5841, -7.6075], tech_type: 'nr_5g_3500', distance_km: 0.3, frequency_ghz: 3.5, bandwidth_mhz: 100, tx_power_dbm: 43, modulation: 16, scenario: 'interference' },
+  { node_id: 'GNB-5G-03', site: [33.5228, -7.6440], tech_type: 'nr_5g_3500', distance_km: 0.25, frequency_ghz: 3.5, bandwidth_mhz: 100, tx_power_dbm: 43, modulation: 16, scenario: 'congestion' },
+  { node_id: 'MMW-LINK-01', site: [34.0150, -6.8300], tech_type: 'mmwave_60ghz', distance_km: 0.65, frequency_ghz: 60, bandwidth_mhz: 200, tx_power_dbm: 20, modulation: 64, scenario: 'normal' },
+  { node_id: 'MMW-LINK-02', site: [35.7700, -5.8000], tech_type: 'mmwave_60ghz', distance_km: 0.85, frequency_ghz: 60, bandwidth_mhz: 200, tx_power_dbm: 20, modulation: 64, scenario: 'rain_fade' },
 ];
 
 export function generateSampleEquipmentLogs(seed = 42, stepsPerNode = 48): EquipmentLogEntry[] {
@@ -135,6 +139,8 @@ export function generateSampleEquipmentLogs(seed = 42, stepsPerNode = 48): Equip
         frequency_ghz: profile.frequency_ghz,
         bandwidth_mhz: profile.bandwidth_mhz,
         modulation: profile.modulation,
+        site_lat: profile.site[0],
+        site_lon: profile.site[1],
       });
     }
   }
@@ -164,6 +170,8 @@ export function sampleEntriesToCsv(entries: EquipmentLogEntry[]): string {
     'frequency_ghz',
     'bandwidth_mhz',
     'modulation',
+    'site_lat',
+    'site_lon',
   ].join(',');
 
   const lines = entries.map((e) =>
@@ -188,6 +196,8 @@ export function sampleEntriesToCsv(entries: EquipmentLogEntry[]): string {
       e.frequency_ghz ?? '',
       e.bandwidth_mhz ?? '',
       e.modulation ?? 64,
+      e.site_lat ?? '',
+      e.site_lon ?? '',
     ].join(',')
   );
 
