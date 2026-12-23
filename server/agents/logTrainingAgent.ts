@@ -10,10 +10,15 @@ import type {
   TrainingEpochMetric,
   ValidationStatus,
 } from '../../shared/types.js';
-import { GNNFailurePredictor } from '../gnnModel.js';
 import { clip } from '../rng.js';
 import { generateSampleEquipmentLogs } from './sampleLogs.js';
 import { TECH_PRESETS } from './theoreticalSimAgent.js';
+
+/** Operating thresholds checked on each equipment's latest measurement. */
+const SNR_MIN_DB = 18;
+const BER_MAX = 1e-5;
+const TEMP_MAX_C = 62;
+const LOAD_MAX = 0.8;
 
 const MIN_TRAIN_SAMPLES = 10;
 const MIN_VAL_SAMPLES = 4;
@@ -1199,106 +1204,47 @@ export function runLogTrainingAgent(options: {
     ? trainAndPredictThroughputModel(trainSamples, valSamples, epochs)
     : null;
 
-  // GNN risk scorer trained by backpropagation on heuristic pseudo-labels (in-sample).
-  // Only measured values are used: imputed features become NaN (neutralised by the
-  // model's standardisation) and nodes whose label inputs are all unmeasured are masked.
+  // Operating thresholds checked on the latest measured values only. This is a plain
+  // rule, shown as such: the failure risk itself is learnt from the alarm history
+  // (failurePredictionAgent), not from these thresholds.
   const nodeIds = Array.from(byNode.keys());
-  const latestOf = (nid: string) => {
-    const rows = byNode.get(nid)!;
-    return rows[rows.length - 1];
-  };
-  const measuredOrNaN = (e: EquipmentLogEntry, field: keyof EquipmentLogEntry) =>
-    isMeasured(e, field) ? Number(e[field]) : Number.NaN;
-
-  const nodeFeatures = nodeIds.map((nid) => {
-    const latest = latestOf(nid);
-    const cap = Math.max(latest.capacity_mbps, 1);
-    const hour = new Date(latest.timestamp).getUTCHours();
-    return [
-      isMeasured(latest, 'throughput_mbps') ? latest.throughput_mbps / cap : Number.NaN,
-      measuredOrNaN(latest, 'rx_power_dbm'),
-      measuredOrNaN(latest, 'latency_ms'),
-      measuredOrNaN(latest, 'packet_loss_pct'),
-      measuredOrNaN(latest, 'snr_db'),
-      measuredOrNaN(latest, 'cpu_usage'),
-      measuredOrNaN(latest, 'temperature_c'),
-      Math.sin((hour * Math.PI) / 12),
-      Math.cos((hour * Math.PI) / 12),
-    ];
-  });
-
-  // The logs carry no link topology: no neighbour relation is invented, so message
-  // passing is disabled (each node only sees its own features).
-  const gnnEdges: [number[], number[]] = [[], []];
-
-  const yFail: number[] = [];
-  const failMask: boolean[] = [];
-  const yCong: number[] = [];
-  const congMask: boolean[] = [];
+  const breachesByNode = new Map<string, { checked: boolean; breaches: string[] }>();
   for (const nid of nodeIds) {
-    const latest = latestOf(nid);
+    const rows = byNode.get(nid)!;
+    const latest = rows[rows.length - 1];
     const tech = latest.tech_type ?? inferTechFromNodeId(nid);
-    const checks: boolean[] = [];
-    if (isMeasured(latest, 'snr_db')) checks.push(latest.snr_db < 18);
-    if (isMeasured(latest, 'ber')) checks.push(latest.ber > 1e-5);
-    if (isMeasured(latest, 'temperature_c')) checks.push(latest.temperature_c > 62);
+    const breaches: string[] = [];
+    let checked = false;
+    if (isMeasured(latest, 'snr_db')) {
+      checked = true;
+      if (latest.snr_db < SNR_MIN_DB) breaches.push(`SNR ${latest.snr_db} dB < ${SNR_MIN_DB} dB`);
+    }
+    if (isMeasured(latest, 'ber')) {
+      checked = true;
+      if (latest.ber > BER_MAX) breaches.push(`BER ${latest.ber.toExponential(1)} > ${BER_MAX.toExponential(0)}`);
+    }
+    if (isMeasured(latest, 'temperature_c')) {
+      checked = true;
+      if (latest.temperature_c > TEMP_MAX_C) breaches.push(`Température ${latest.temperature_c} °C > ${TEMP_MAX_C} °C`);
+    }
     if (isMeasured(latest, 'rx_power_dbm')) {
-      checks.push(latest.rx_power_dbm < TECH_PRESETS[tech].rx_sensitivity_dbm);
+      checked = true;
+      const sens = TECH_PRESETS[tech].rx_sensitivity_dbm;
+      if (latest.rx_power_dbm < sens) breaches.push(`Rx ${latest.rx_power_dbm} dBm < sensibilité ${sens} dBm`);
     }
-    failMask.push(checks.length > 0);
-    yFail.push(checks.some(Boolean) ? 1 : 0);
-
-    const thrKnown = isMeasured(latest, 'throughput_mbps');
-    congMask.push(thrKnown);
-    yCong.push(thrKnown && latest.throughput_mbps / Math.max(latest.capacity_mbps, 1) > 0.8 ? 1 : 0);
-  }
-  const failLabeled = failMask.filter(Boolean).length;
-  const congLabeled = congMask.filter(Boolean).length;
-
-  let gnnLoss: number | null = null;
-  let gnnPred = {
-    failureRisk: nodeIds.map(() => 0),
-    congestionRisk: nodeIds.map(() => 0),
-  };
-  const gnnRan = nodeIds.length >= 2 && (failLabeled > 0 || congLabeled > 0);
-  if (gnnRan) {
-    const gnn = new GNNFailurePredictor(9, 24, 2, 42);
-    const fit = gnn.fit(nodeFeatures, gnnEdges, yFail, yCong, {
-      epochs: 200,
-      learningRate: 0.01,
-      failureMask: failMask,
-      congestionMask: congMask,
-    });
-    gnnLoss = fit.finalLoss;
-    const pred = gnn.predict(nodeFeatures, gnnEdges);
-    // A head without any labelled node has learnt nothing: report 0, flagged in the note
-    gnnPred = {
-      failureRisk: failLabeled > 0 ? pred.failureRisk : nodeIds.map(() => 0),
-      congestionRisk: congLabeled > 0 ? pred.congestionRisk : nodeIds.map(() => 0),
-    };
-  }
-
-  const gnnNoteParts: string[] = [];
-  if (!gnnRan) {
-    gnnNoteParts.push(
-      nodeIds.length < 2
-        ? 'GNN non exécuté (moins de 2 équipements).'
-        : 'GNN non exécuté : aucune mesure ne permet d’établir une étiquette de panne ou de congestion.'
-    );
-  } else {
-    gnnNoteParts.push(
-      `Score GNN entraîné par rétropropagation (Adam, 200 époques) sur des pseudo-étiquettes heuristiques, évalué in-sample (non validé sur des pannes réelles). Étiquettes panne : ${failLabeled}/${nodeIds.length} équipement(s) ; congestion : ${congLabeled}/${nodeIds.length}.`
-    );
-    gnnNoteParts.push(
-      'Topologie inconnue dans les journaux : aucun voisinage n’est inventé, chaque équipement est évalué sur ses seules mesures.'
-    );
-    if (congLabeled === 0) {
-      gnnNoteParts.push('Risque de congestion non calculé (débit non mesuré) : affiché à 0.');
+    if (isMeasured(latest, 'throughput_mbps')) {
+      checked = true;
+      const load = latest.throughput_mbps / Math.max(latest.capacity_mbps, 1);
+      if (load > LOAD_MAX) breaches.push(`Charge ${(load * 100).toFixed(0)} % > ${LOAD_MAX * 100} %`);
     }
-    if (failLabeled === 0) {
-      gnnNoteParts.push('Risque de panne non calculé (aucune mesure SNR, BER, température ou Rx) : affiché à 0.');
-    }
+    breachesByNode.set(nid, { checked, breaches });
   }
+  const checkedCount = [...breachesByNode.values()].filter((b) => b.checked).length;
+  const breachedCount = [...breachesByNode.values()].filter((b) => b.breaches.length > 0).length;
+  const thresholdNote =
+    checkedCount === 0
+      ? 'Seuils non vérifiés : aucune mesure SNR, BER, température, Rx ou débit dans la source.'
+      : `Seuils d’exploitation vérifiés sur la dernière mesure de ${checkedCount}/${nodeIds.length} équipement(s) : ${breachedCount} hors seuil. Règle fixe (SNR < ${SNR_MIN_DB} dB, BER > ${BER_MAX.toExponential(0)}, température > ${TEMP_MAX_C} °C, Rx < sensibilité, charge > ${LOAD_MAX * 100} %), pas une prédiction : le risque de panne est appris sur l’historique des alarmes (onglet « Prédiction de pannes »).`;
 
   const limitations: string[] = [];
   if (throughputAbsentFromSource) {
@@ -1329,9 +1275,6 @@ export function runLogTrainingAgent(options: {
       `Qualité des données partielle (${dataQuality.overall_score_pct}%), susceptible de réduire la fiabilité des prédictions.`
     );
   }
-  limitations.push(
-    'Le module GNN apprend des pseudo-étiquettes heuristiques (seuils SNR/BER/température/Rx/charge, mesures réelles uniquement) évaluées in-sample, et non des tickets de pannes historiques validés : il reproduit ces seuils plus qu’il ne les prédit.'
-  );
   limitations.push(
     'Les dérives Rx/SNR/latence sont extrapolées par régression linéaire locale sans variable météorologique ni événements de bascule.'
   );
@@ -1519,8 +1462,8 @@ export function runLogTrainingAgent(options: {
       throughput_trend_mbps_per_h: Number((thrSlopePerMin * 60).toFixed(2)),
       rx_drift_db_per_h: Number((rxSlopePerMin * 60).toFixed(2)),
       snr_drift_db_per_h: Number((snrSlopePerMin * 60).toFixed(2)),
-      gnn_failure_risk: gnnPred.failureRisk[idx] ?? 0,
-      gnn_congestion_risk: gnnPred.congestionRisk[idx] ?? 0,
+      thresholds_checked: breachesByNode.get(nid)?.checked ?? false,
+      threshold_breaches: breachesByNode.get(nid)?.breaches ?? [],
       time_to_critical_min: ttc,
     };
   });
@@ -1554,7 +1497,7 @@ export function runLogTrainingAgent(options: {
     data_quality: dataQuality,
     training: {
       model_name: canTrain
-        ? 'Modèle Hybride Autorégressif Multivarié + GNN (Message Passing)'
+        ? 'Modèle autorégressif multivarié (prévision du débit)'
         : throughputAbsentFromSource
           ? 'Projection locale uniquement (modèle AR non entraîné : débit absent de la source)'
           : 'Projection locale uniquement (modèle AR non entraîné : données insuffisantes)',
@@ -1570,8 +1513,7 @@ export function runLogTrainingAgent(options: {
       r2_score: trainedModel && trainedModel.r2 !== null ? Number(trainedModel.r2.toFixed(3)) : null,
       rx_rmse_db: rxRmse,
       snr_rmse_db: snrRmse,
-      gnn_final_loss: gnnLoss !== null ? Number(gnnLoss.toFixed(4)) : null,
-      gnn_validation_note: gnnNoteParts.join(' '),
+      threshold_note: thresholdNote,
       limitations,
       trained_at: new Date().toISOString(),
     },

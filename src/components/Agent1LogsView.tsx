@@ -9,7 +9,13 @@ import {
   Upload,
   XCircle,
 } from 'lucide-react';
-import type { Agent1Result, ExcelUploadResponse, FullPipelineResult } from '../../shared/types';
+import type {
+  Agent1Result,
+  ExcelUploadResponse,
+  FailurePredictionResponse,
+  FailureRiskNode,
+  FullPipelineResult,
+} from '../../shared/types';
 import { stripBom, validateCsvClient } from '../utils/csvValidation';
 import { SPREADSHEET_ACCEPT, buildExcelInjectionFeedback, isExcelFile } from '../utils/excelUpload';
 import { ScientificLineChart } from './Charts';
@@ -17,6 +23,15 @@ import { DetectionPanel } from './DetectionPanel';
 import { SnmpPanel } from './SnmpPanel';
 
 const noop = () => {};
+
+/** Horizon of the failure risk shown on the equipment card (the prediction tab's default). */
+const PREDICTION_HORIZON_H = 6;
+
+function formatRisk(node: FailureRiskNode | undefined): string {
+  if (!node || node.probability === null) return 'N/D';
+  if (node.alarm_count === 0) return 'N/D (aucune alarme)';
+  return `${(node.probability * 100).toFixed(0)} %${node.level ? ` (${node.level})` : ''}`;
+}
 
 const FORMAT_LABELS: Record<Agent1Result['detected_format'], string> = {
   csv: 'CSV structuré',
@@ -145,6 +160,25 @@ export function Agent1LogsView({
   const [isDraggingCsv, setIsDraggingCsv] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<InjectionFeedback | null>(null);
   const [snmpActivity, setSnmpActivity] = useState('');
+  const [riskByNode, setRiskByNode] = useState<Map<string, FailureRiskNode>>(new Map());
+
+  // Failure risk learnt from the alarm history, reloaded with each new dataset
+  useEffect(() => {
+    const controller = new AbortController();
+    (async () => {
+      try {
+        const res = await fetch(`/api/prediction?horizon_h=${PREDICTION_HORIZON_H}`, {
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error();
+        const data: FailurePredictionResponse = await res.json();
+        setRiskByNode(new Map(data.nodes.map((n) => [n.node_id.toUpperCase(), n])));
+      } catch {
+        if (!controller.signal.aborted) setRiskByNode(new Map());
+      }
+    })();
+    return () => controller.abort();
+  }, [agent1.training.trained_at, importCount]);
 
   useEffect(() => {
     if (externalFeedback) {
@@ -337,7 +371,7 @@ export function Agent1LogsView({
       {/* Header & Auto-Detected Source */}
       <div className="border-b border-slate-200 pb-4 space-y-2">
         <h1 className="text-xl font-semibold text-slate-900">
-          01. Agent Analyse &amp; Prédiction
+          Équipements &amp; mesures
         </h1>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
           <span>
@@ -436,12 +470,19 @@ export function Agent1LogsView({
             Confiance : {agent1.training.confidence_level}
           </div>
         </div>
-        <div>
-          <div className="text-xs text-slate-500">Perte GNN (heuristique)</div>
+        <div title={agent1.training.threshold_note}>
+          <div className="text-xs text-slate-500">Hors seuils (dernière mesure)</div>
           <div className="text-lg font-mono font-semibold text-slate-900 mt-0.5">
-            {agent1.training.gnn_final_loss !== null
-              ? agent1.training.gnn_final_loss.toFixed(4)
-              : 'N/D'}
+            {agent1.nodes.some((n) => n.thresholds_checked) ? (
+              <>
+                {agent1.nodes.filter((n) => n.threshold_breaches.length > 0).length}
+                <span className="text-xs font-normal text-slate-500">
+                  {' '}/ {agent1.nodes.filter((n) => n.thresholds_checked).length}
+                </span>
+              </>
+            ) : (
+              'N/D'
+            )}
           </div>
         </div>
       </div>
@@ -756,14 +797,32 @@ export function Agent1LogsView({
                     </div>
                   </div>
                   <div>
-                    <div className="text-slate-500">Risque GNN / ETA seuil</div>
+                    <div className="text-slate-500">Risque de panne ({PREDICTION_HORIZON_H} h) / ETA seuil</div>
                     <div className="font-mono font-semibold text-slate-900 mt-0.5">
-                      {(activeNode.gnn_failure_risk * 100).toFixed(0)}% ·{' '}
+                      {formatRisk(riskByNode.get(activeNode.node_id.toUpperCase()))} ·{' '}
                       {activeNode.time_to_critical_min !== null
                         ? `${activeNode.time_to_critical_min} min`
                         : 'Stable'}
                     </div>
                   </div>
+                </div>
+                <div className="text-[11px] text-slate-600 -mt-1">
+                  {!activeNode.thresholds_checked ? (
+                    <span>Seuils non vérifiés : aucune mesure SNR, BER, température, Rx ou débit.</span>
+                  ) : activeNode.threshold_breaches.length === 0 ? (
+                    <span className="inline-flex items-center gap-1">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" aria-hidden />
+                      Dernière mesure dans les seuils d’exploitation.
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600" aria-hidden />
+                      Hors seuil : {activeNode.threshold_breaches.join(' · ')}
+                    </span>
+                  )}
+                  <span className="text-slate-400">
+                    {' '}— le risque de panne vient du modèle appris sur l’historique des alarmes.
+                  </span>
                 </div>
 
                 <ScientificLineChart

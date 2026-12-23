@@ -61,11 +61,11 @@ export function Agent3AnomaliesView({
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
           <h1 className="text-xl font-semibold text-slate-900">
-            03. Agent de Comparaison, Anomalies & Prévention
+            Anomalies &amp; alertes
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Compare les mesures & prédictions (Agent 1) aux formules théoriques (Agent 2) avec
-            seuils configurables et signalement explicite de l’incertitude.
+            Compare les mesures et leurs prévisions au bilan de liaison théorique, avec des
+            seuils réglables et l’incertitude indiquée explicitement.
           </p>
         </div>
 

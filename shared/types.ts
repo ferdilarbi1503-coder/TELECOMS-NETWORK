@@ -114,8 +114,10 @@ export interface NodeForecastSeries {
   throughput_trend_mbps_per_h: number;
   rx_drift_db_per_h: number;
   snr_drift_db_per_h: number;
-  gnn_failure_risk: number;
-  gnn_congestion_risk: number;
+  /** False when none of SNR, BER, temperature, Rx or throughput is measured. */
+  thresholds_checked: boolean;
+  /** Operating thresholds exceeded on the latest measurement (fixed rule, not a prediction). */
+  threshold_breaches: string[];
   time_to_critical_min: number | null;
 }
 
@@ -144,8 +146,7 @@ export interface Agent1Result {
     r2_score: number | null;
     rx_rmse_db: number | null;
     snr_rmse_db: number | null;
-    gnn_final_loss: number | null;
-    gnn_validation_note: string;
+    threshold_note: string;
     limitations: string[];
     trained_at: string;
   };

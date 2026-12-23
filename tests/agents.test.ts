@@ -24,53 +24,7 @@ import {
   parseEquipmentLogsQuery,
   validateEquipmentLogsUrl,
 } from '../server/agents/equipmentLogsService.js';
-import { GNNFailurePredictor, type EdgeIndex } from '../server/gnnModel.js';
-
-test('GNN analytic gradients match finite differences and training fits masked labels', () => {
-  const X = [
-    [210, -40, 3, 0.1, 30, 0.4, 45, 0, 1],
-    [480, -70, 9, 2.0, 12, 0.9, 70, 0, 1],
-    [300, -45, 4, 0.2, 28, 0.5, 48, 0, 1],
-    [800, -50, 6, 0.4, 25, 0.8, 52, 0, 1],
-    [250, -72, 8, 1.5, 14, 0.7, 66, 0, 1],
-  ];
-  const edges: EdgeIndex = [[0, 1, 2, 3, 1], [1, 2, 3, 4, 0]];
-  const yF = [0, 1, 0, 0, 1];
-  const yC = [0, 0, 0, 1, 0];
-  const mF = [true, true, true, true, true];
-  const mC = [true, true, false, true, true]; // node 2: unknown congestion label
-
-  const gnn = new GNNFailurePredictor(9, 6, 2, 5);
-  gnn.fit(X, edges, yF, yC, { epochs: 2, failureMask: mF, congestionMask: mC });
-  const { flat } = gnn.gradients(X, edges, yF, yC, mF, mC);
-  // Check the failure-head bias and the first weight of layer 1 numerically
-  const internals = gnn as unknown as { bFail: number; layers: { W: number[][] }[] };
-  const numGrad = (get: () => number, set: (v: number) => void) => {
-    const h = 1e-5;
-    const v0 = get();
-    set(v0 + h);
-    const lp = gnn.loss(X, edges, yF, yC, mF, mC)!;
-    set(v0 - h);
-    const lm = gnn.loss(X, edges, yF, yC, mF, mC)!;
-    set(v0);
-    return (lp - lm) / (2 * h);
-  };
-  const nBias = numGrad(() => internals.bFail, (v) => { internals.bFail = v; });
-  assert.ok(Math.abs(nBias - flat[5][0]) < 1e-6);
-  const W = internals.layers[0].W;
-  const nW = numGrad(() => W[0][0], (v) => { W[0][0] = v; });
-  assert.ok(Math.abs(nW - flat[0][0]) < 1e-6);
-
-  const fresh = new GNNFailurePredictor(9, 8, 2, 1);
-  const fit = fresh.fit(X, edges, yF, yC, { epochs: 200, failureMask: mF, congestionMask: mC });
-  assert.ok(fit.initialLoss !== null && fit.finalLoss !== null);
-  assert.ok(fit.finalLoss < fit.initialLoss * 0.1);
-  assert.equal(fit.congestionLabeled, 4);
-  const pred = fresh.predict(X, edges);
-  yF.forEach((y, i) => assert.equal(pred.failureRisk[i] > 0.5 ? 1 : 0, y));
-});
-
-test('Agent 1 GNN uses measured values only and flags the real OpenRainER outage', async () => {
+test('Agent 1 checks thresholds on measured values only and flags the real OpenRainER outage', async () => {
   const fs = await import('node:fs');
   const csv = fs.readFileSync('data/openrainer_lepida_fh_real.csv', 'utf8');
   const parsed = parseEquipmentLogContent(csv, 'openrainer_lepida_fh_real.csv');
@@ -78,12 +32,12 @@ test('Agent 1 GNN uses measured values only and flags the real OpenRainER outage
 
   const link70 = a1.nodes.find((n) => n.node_id === 'FH-LEPIDA-70')!; // Rx -100 dBm
   const healthy = a1.nodes.find((n) => n.node_id === 'FH-LEPIDA-366')!; // Rx -32 dBm
-  assert.ok(link70.gnn_failure_risk > 0.5);
-  assert.ok(healthy.gnn_failure_risk < 0.5);
-  // Throughput is never measured: the congestion head cannot be trained
-  assert.ok(a1.nodes.every((n) => n.gnn_congestion_risk === 0));
-  assert.ok(a1.training.gnn_validation_note.includes('congestion non calculé'));
-  assert.ok(a1.training.gnn_final_loss !== null);
+  assert.ok(link70.thresholds_checked && healthy.thresholds_checked);
+  assert.ok(link70.threshold_breaches.some((b) => b.startsWith('Rx')));
+  assert.deepEqual(healthy.threshold_breaches, []);
+  // Throughput is never measured: no load threshold may be reported
+  assert.ok(a1.nodes.every((n) => n.threshold_breaches.every((b) => !b.startsWith('Charge'))));
+  assert.ok(a1.training.threshold_note.includes('pas une prédiction'));
 });
 
 test('parseValueWithUnit converts Gbps, W, s, m, and GHz accurately', () => {

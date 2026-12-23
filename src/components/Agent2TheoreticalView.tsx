@@ -75,7 +75,7 @@ export function Agent2TheoreticalView({
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
           <h1 className="text-xl font-semibold text-slate-900">
-            02. Agent de Simulation Théorique Télécoms
+            Bilan de liaison radio
           </h1>
           <p className="text-sm text-slate-600 mt-1">
             Origine : <span className="font-medium text-slate-900">Simulation théorique</span>{' '}

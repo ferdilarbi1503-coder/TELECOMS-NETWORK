@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowRight, FileText, RefreshCw, ScrollText, Upload } from 'lucide-react';
+import {
+  Antenna,
+  FileText,
+  LayoutDashboard,
+  RadioTower,
+  RefreshCw,
+  ScrollText,
+  ShieldAlert,
+  TrendingUp,
+  Upload,
+  type LucideIcon,
+} from 'lucide-react';
 import type {
   AnomalyThresholds,
   FullPipelineResult,
@@ -28,12 +39,12 @@ import {
 
 type TabId = 'overview' | 'agent1' | 'agent2' | 'agent3' | 'prediction';
 
-const NAV_ITEMS: { id: TabId; label: string }[] = [
-  { id: 'overview', label: "Vue d'ensemble" },
-  { id: 'agent1', label: 'Agent Logs & IA' },
-  { id: 'agent2', label: 'Simulation Théorique' },
-  { id: 'agent3', label: 'Détection & Alertes' },
-  { id: 'prediction', label: 'Prédiction de pannes' },
+const NAV_ITEMS: { id: TabId; label: string; icon: LucideIcon }[] = [
+  { id: 'overview', label: 'Tableau de bord', icon: LayoutDashboard },
+  { id: 'agent1', label: 'Équipements & mesures', icon: RadioTower },
+  { id: 'agent2', label: 'Bilan de liaison', icon: Antenna },
+  { id: 'agent3', label: 'Anomalies & alertes', icon: ShieldAlert },
+  { id: 'prediction', label: 'Prédiction de pannes', icon: TrendingUp },
 ];
 
 function statusStyle(level: HealthLevel): { label: string; glyph: string; textClass: string } {
@@ -41,7 +52,7 @@ function statusStyle(level: HealthLevel): { label: string; glyph: string; textCl
     return { label: 'Critique', glyph: '■', textClass: 'text-red-700 font-semibold' };
   }
   if (level === 'risk') {
-    return { label: 'Risk', glyph: '▲', textClass: 'text-amber-700 font-semibold' };
+    return { label: 'À risque', glyph: '▲', textClass: 'text-amber-700 font-semibold' };
   }
   return { label: 'Normal', glyph: '●', textClass: 'text-emerald-700 font-medium' };
 }
@@ -65,7 +76,7 @@ export default function App() {
     setLoading(true);
     try {
       const pipeRes = await fetch('/api/agents/pipeline');
-      if (!pipeRes.ok) throw new Error('Impossible de charger le pipeline multi-agents');
+      if (!pipeRes.ok) throw new Error('Impossible de charger l’analyse du réseau radio');
       const pipeData: FullPipelineResult = await pipeRes.json();
       setPipeline(pipeData);
       setError(null);
@@ -336,36 +347,21 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
-      {/* Strict 3-zone Top Bar Contract */}
+      {/* Top bar: title and actions, then the tabs on their own row */}
       <header
-        className={`bg-white border-b border-slate-200 px-6 py-3.5 flex items-center justify-between gap-8 sticky top-0 z-20 ${
+        className={`bg-white border-b border-slate-200 sticky top-0 z-20 ${
           isModalOpen ? 'print-hide' : ''
         }`}
       >
+       <div className="px-6 pt-3 pb-2 flex items-center justify-between gap-6">
         <button
           type="button"
           onClick={() => setActiveTab('overview')}
-          className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center gap-2 min-w-0 text-base sm:text-lg font-bold tracking-tight text-slate-900 cursor-pointer"
         >
-          TelecomSim IA
+          <RadioTower className="w-5 h-5 shrink-0 text-blue-700" aria-hidden />
+          <span className="truncate">Supervision Intelligente du Réseau Radio</span>
         </button>
-
-        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
-          {NAV_ITEMS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActiveTab(item.id)}
-              className={`whitespace-nowrap shrink-0 transition-colors cursor-pointer pb-0.5 ${
-                activeTab === item.id
-                  ? 'text-slate-900 border-b-2 border-blue-700'
-                  : 'hover:text-slate-900 border-b-2 border-transparent'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
 
         <div className="shrink-0 flex items-center gap-2">
           <label
@@ -386,7 +382,7 @@ export default function App() {
               className="sr-only"
             />
             <Upload className="w-3.5 h-3.5 text-blue-700" />
-            <span className="hidden xl:inline">Importer CSV / Excel</span>
+            <span className="hidden lg:inline">Importer CSV / Excel</span>
           </label>
           <button
             type="button"
@@ -402,46 +398,49 @@ export default function App() {
             type="button"
             disabled={!pipeline}
             onClick={() => setShowReport(true)}
-            title="Générer le rapport final"
-            aria-label="Générer le rapport final"
+            title="Rapport de synthèse (mesures, bilan de liaison, anomalies)"
+            aria-label="Rapport de synthèse"
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
             <FileText className="w-3.5 h-3.5 text-blue-700" />
-            <span className="hidden sm:inline">Rapport final</span>
+            <span className="hidden lg:inline">Rapport</span>
           </button>
           <button
             type="button"
             disabled={isBusy || loading}
             onClick={handleRunFullPipeline}
+            title="Relancer l’analyse sur les données actuelles"
+            aria-label="Actualiser l’analyse"
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin' : ''}`} />
-            Exécuter le pipeline
+            <span className="hidden md:inline">Actualiser l’analyse</span>
           </button>
         </div>
-      </header>
+       </div>
 
-      {/* Mobile Tab Row */}
-      <div
-        className={`md:hidden bg-white border-b border-slate-200 px-4 py-2 overflow-x-auto flex items-center gap-4 text-xs font-medium ${
-          isModalOpen ? 'print-hide' : ''
-        }`}
-      >
-        {NAV_ITEMS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => setActiveTab(item.id)}
-            className={`whitespace-nowrap shrink-0 pb-1 ${
-              activeTab === item.id
-                ? 'text-blue-700 border-b-2 border-blue-700'
-                : 'text-slate-600'
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
+        <nav className="px-6 flex items-center gap-6 overflow-x-auto text-sm font-medium text-slate-600">
+          {NAV_ITEMS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActiveTab(item.id)}
+              aria-current={activeTab === item.id ? 'page' : undefined}
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer py-2 ${
+                activeTab === item.id
+                  ? 'text-slate-900 border-b-2 border-blue-700'
+                  : 'hover:text-slate-900 border-b-2 border-transparent'
+              }`}
+            >
+              <item.icon
+                className={`w-4 h-4 ${activeTab === item.id ? 'text-blue-700' : 'text-slate-400'}`}
+                aria-hidden
+              />
+              {item.label}
+            </button>
+          ))}
+        </nav>
+      </header>
 
       {/* Main Content */}
       <main
@@ -492,94 +491,6 @@ export default function App() {
               onOpenPrediction={() => setActiveTab('prediction')}
             />
 
-            {/* 3-Agent Pipeline Architecture Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-              <button
-                type="button"
-                onClick={() => setActiveTab('agent1')}
-                className="text-left bg-white border border-slate-200 rounded-lg p-5 hover:border-slate-300 transition-colors cursor-pointer space-y-3"
-              >
-                <div className="flex items-center justify-between text-xs text-slate-500">
-                  <span>01. Agent Logs & Prédiction IA</span>
-                  <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
-                </div>
-                <div className="text-2xl font-mono font-semibold text-slate-900">
-                  {pipeline.agent1.total_rows_parsed}{' '}
-                  <span className="text-xs font-normal text-slate-500">lignes parsées</span>
-                </div>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  {pipeline.agent1.node_count} équipements analysés · Qualité{' '}
-                  <span className="font-mono">
-                    {pipeline.agent1.data_quality.overall_score_pct.toFixed(0)}%
-                  </span>{' '}
-                  · RMSE{' '}
-                  <span className="font-mono">
-                    {pipeline.agent1.training.rmse_mbps !== null
-                      ? `${pipeline.agent1.training.rmse_mbps} Mbps`
-                      : 'N/D'}
-                  </span>{' '}
-                  · R²{' '}
-                  <span className="font-mono">
-                    {pipeline.agent1.training.r2_score !== null
-                      ? pipeline.agent1.training.r2_score
-                      : 'N/D'}
-                  </span>
-                  .
-                </p>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('agent2')}
-                className="text-left bg-white border border-slate-200 rounded-lg p-5 hover:border-slate-300 transition-colors cursor-pointer space-y-3"
-              >
-                <div className="flex items-center justify-between text-xs text-slate-500">
-                  <span>02. Agent Simulation Théorique</span>
-                  <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
-                </div>
-                <div className="text-2xl font-mono font-semibold text-slate-900">
-                  {pipeline.agent2.active_simulation.shannon_capacity_mbps.toFixed(0)}{' '}
-                  <span className="text-xs font-normal text-slate-500">Mbps Shannon</span>
-                </div>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Rx théo{' '}
-                  <span className="font-mono">
-                    {pipeline.agent2.active_simulation.theoretical_rx_dbm.toFixed(1)} dBm
-                  </span>{' '}
-                  · SNR{' '}
-                  <span className="font-mono">
-                    {pipeline.agent2.active_simulation.theoretical_snr_db.toFixed(1)} dB
-                  </span>{' '}
-                  · Latence M/M/1{' '}
-                  <span className="font-mono">
-                    {pipeline.agent2.active_simulation.theoretical_latency_ms.toFixed(2)} ms
-                  </span>
-                  .
-                </p>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('agent3')}
-                className="text-left bg-white border border-slate-200 rounded-lg p-5 hover:border-slate-300 transition-colors cursor-pointer space-y-3"
-              >
-                <div className="flex items-center justify-between text-xs text-slate-500">
-                  <span>03. Agent Comparaison & Anomalies</span>
-                  <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
-                </div>
-                <div className="text-2xl font-mono font-semibold text-slate-900">
-                  {pipeline.agent3.counts.critique}{' '}
-                  <span className="text-xs font-normal text-red-700">critiques</span> ·{' '}
-                  {pipeline.agent3.counts.risk}{' '}
-                  <span className="text-xs font-normal text-amber-700">risk</span>
-                </div>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  {pipeline.agent3.counts.normal} équipements normaux ·{' '}
-                  {pipeline.agent3.active_anomalies_count} anomalies détectées avant panne.
-                </p>
-              </button>
-            </div>
-
             {/* Priority Action Table */}
             <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
                 <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
@@ -591,7 +502,7 @@ export default function App() {
                     onClick={() => setActiveTab('agent3')}
                     className="text-xs text-blue-700 hover:underline cursor-pointer"
                   >
-                    Voir la comparaison complète
+                    Voir toutes les anomalies
                   </button>
                 </div>
                 <div className="divide-y divide-slate-100">

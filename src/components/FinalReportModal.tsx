@@ -228,7 +228,7 @@ export function FinalReportModal({
       list.push({
         category: 'Calibration physique',
         priority: 'Priorité 3',
-        text: `Renseigner les paramètres réels constructeur (gains d’antenne Tx/Rx, facteur de bruit NF, puissance nominale, pertes connectiques et pluie locale) dans l’Agent Simulation Théorique pour éliminer les écarts liés aux presets par défaut.`,
+        text: `Renseigner les paramètres réels constructeur (gains d’antenne Tx/Rx, facteur de bruit NF, puissance nominale, pertes connectiques et pluie locale) dans l’onglet « Bilan de liaison » pour éliminer les écarts liés aux presets par défaut.`,
       });
     }
 
@@ -266,14 +266,14 @@ export function FinalReportModal({
       `## Décision globale`,
       decisionSummary,
       '',
-      '## 1. Synthèse de l’analyse des logs (Agent 1)',
+      '## 1. Équipements et mesures',
       `- Lignes parsées : ${agent1.total_rows_parsed} (${agent1.node_count} équipements, ${agent1.skipped_rows} ignorées)`,
       `- Score qualité des données : ${agent1.data_quality.overall_score_pct.toFixed(1)}% (doublons : ${agent1.data_quality.duplicate_timestamps}, hors plage : ${agent1.data_quality.range_violations}, IQR aberrants : ${agent1.data_quality.iqr_outliers}, conversions unités : ${agent1.data_quality.unit_conversions_applied})`,
       `- Modèle : ${agent1.training.model_name}`,
       `- Entraînement : ${agent1.training.trained ? 'Oui' : 'Non'} · Validation : ${agent1.training.validation_status} · Confiance : ${agent1.training.confidence_level}`,
       `- RMSE débit : ${agent1.training.rmse_mbps !== null ? `${agent1.training.rmse_mbps} Mbps` : 'N/D'} · R² : ${agent1.training.r2_score !== null ? agent1.training.r2_score : 'N/D'}`,
       '',
-      '## 2. Synthèse de la simulation théorique (Agent 2)',
+      '## 2. Bilan de liaison théorique',
       `- Technologie de référence : ${agent2.active_params.tech_preset} (distance ${agent2.active_params.distance_km} km, fréquence ${agent2.active_params.frequency_ghz} GHz, bande ${agent2.active_params.bandwidth_mhz} MHz, modulation ${agent2.active_params.modulation}-QAM)`,
       `- Signal Rx théorique : ${sim.theoretical_rx_dbm} dBm (marge au fading : ${sim.fade_margin_db} dB)`,
       `- SNR/OSNR théorique : ${sim.theoretical_snr_db} dB · Eb/N0 : ${sim.eb_n0_db} dB`,
@@ -283,8 +283,8 @@ export function FinalReportModal({
 
     lines.push(
       '',
-      '## 3. Classification & anomalies (Agent 3)',
-      `- Normal : ${agent3.counts.normal} · Risk : ${agent3.counts.risk} · Critique : ${agent3.counts.critique} · Incertain : ${agent3.counts.uncertain} (Total : ${agent3.counts.total})`,
+      '## 3. Anomalies et alertes',
+      `- Normal : ${agent3.counts.normal} · À risque : ${agent3.counts.risk} · Critique : ${agent3.counts.critique} · Incertain : ${agent3.counts.uncertain} (Total : ${agent3.counts.total})`,
       `- Anomalies actives : ${agent3.active_anomalies_count} · Score d’écart moyen : ${agent3.avg_severity_score}/100`,
       '',
       '| Équipement | État | Incertitude | Score | Cause principale |',
@@ -579,7 +579,7 @@ export function FinalReportModal({
                     setPrintOptions((prev) => ({ ...prev, includeAgent1: e.target.checked }))
                   }
                 />
-                Agent 1 (Analyse)
+                Équipements &amp; mesures
               </label>
               <label className="inline-flex items-center gap-1.5 cursor-pointer">
                 <input
@@ -589,7 +589,7 @@ export function FinalReportModal({
                     setPrintOptions((prev) => ({ ...prev, includeAgent2: e.target.checked }))
                   }
                 />
-                Agent 2 (Simulation)
+                Bilan de liaison
               </label>
               <label className="inline-flex items-center gap-1.5 cursor-pointer">
                 <input
@@ -810,7 +810,7 @@ export function FinalReportModal({
               {printOptions.includeAgent1 && (
                 <div className="border border-slate-200 rounded-lg p-4 space-y-2 print-avoid-break">
                   <h3 className="text-sm font-semibold text-slate-900">
-                    1. Synthèse Analyse &amp; Prédiction (Agent 1)
+                    1. Équipements &amp; mesures
                   </h3>
                   <ul className="space-y-1 text-[11px]">
                     <li>
@@ -848,7 +848,7 @@ export function FinalReportModal({
               {printOptions.includeAgent2 && (
                 <div className="border border-slate-200 rounded-lg p-4 space-y-2 print-avoid-break">
                   <h3 className="text-sm font-semibold text-slate-900">
-                    2. Synthèse Simulation Théorique (Agent 2)
+                    2. Bilan de liaison théorique
                   </h3>
                   <ul className="space-y-1 text-[11px]">
                     <li>

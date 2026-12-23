@@ -46,7 +46,7 @@ Le port est fixé à 3000 dans [server/config.ts](server/config.ts).
 
 | Agent | Fichier | Rôle |
 |---|---|---|
-| 1. Journaux et prévision | [server/agents/logTrainingAgent.ts](server/agents/logTrainingAgent.ts) | Lit CSV, JSON ou Syslog, convertit les unités, mesure la qualité des données, entraîne une régression autorégressive du débit et calcule un score de risque par passage de messages. |
+| 1. Journaux et prévision | [server/agents/logTrainingAgent.ts](server/agents/logTrainingAgent.ts) | Lit CSV, JSON ou Syslog, convertit les unités, mesure la qualité des données, entraîne une régression autorégressive du débit et signale, sur la dernière mesure, les seuils d'exploitation dépassés (SNR, BER, température, Rx, charge). Ces seuils sont une règle fixe : le risque de panne affiché sur la fiche de l'équipement vient de l'agent de prédiction. |
 | 2. Simulation théorique | [server/agents/theoreticalSimAgent.ts](server/agents/theoreticalSimAgent.ts) | Bilan de liaison radio (voir ci-dessous), Shannon-Hartley, taux d'erreur M-QAM, file M/M/1, Erlang-B. |
 | 3. Détection d'anomalies | [server/agents/anomalyDetectionAgent.ts](server/agents/anomalyDetectionAgent.ts) | Compare mesuré, prédit et théorique selon des seuils réglables, puis propose des actions préventives. |
 | Prédiction de pannes | [server/agents/failurePredictionAgent.ts](server/agents/failurePredictionAgent.ts) | Apprend sur l'historique des alarmes la probabilité d'une alarme majeure dans les prochaines heures, pour chaque équipement (voir plus bas). |
@@ -255,7 +255,6 @@ Les textes venant des fichiers importés sont écrits comme du texte et jamais c
 
 ## Limites connues
 
-- **Score de risque « GNN »** ([server/gnnModel.ts](server/gnnModel.ts)) : il apprend sur des pseudo-étiquettes heuristiques (seuils SNR, BER, température, Rx, charge), pas sur un historique de pannes réelles. Il reproduit donc ces seuils plus qu'il ne les prédit.
 - **Jeu synthétique intégré** : `useSample` charge des journaux générés par programme (`server/agents/sampleLogs.ts`), pas des mesures réelles.
 - **Alarmes de démonstration** : elles sont dérivées des mesures par des seuils, et non exportées d'un NMS (voir « Données »).
 - **Accès radio** : le bilan théorique est celui d'un terminal de référence avec un modèle statistique (38.901). Il ne remplace pas une étude de couverture ni les compteurs de performance de l'OMC.
