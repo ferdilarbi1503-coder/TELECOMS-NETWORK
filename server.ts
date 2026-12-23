@@ -20,7 +20,7 @@ import type {
   ExcelUploadResponse,
   FailurePredictionResponse,
   SupervisionResponse,
-  QosDecision,
+  DecisionsResponse,
   QosResponse,
   EnergyResponse,
   SecurityEvent,
@@ -35,6 +35,7 @@ import type {
 } from './shared/types.js';
 import { loadSnmpConfig } from './server/snmp/snmpConfig.js';
 import { loadSyslogConfig } from './server/syslog/syslogConfig.js';
+import { DecisionStore } from './server/decisionStore.js';
 import { SyslogReceiver, type ReceivedSyslog } from './server/syslog/syslogReceiver.js';
 import { SEVERITY_NAMES, syslogToEvents } from './server/syslog/syslogMessage.js';
 import { SnmpCollector, applyClear, pushAlarm, type SnmpCycleResult } from './server/snmp/snmpCollector.js';
@@ -392,6 +393,11 @@ const SYSLOG_CONFIG_PATH = process.env.SYSLOG_CONFIG?.trim()
   ? path.resolve(process.env.SYSLOG_CONFIG.trim())
   : path.join(PROJECT_ROOT, 'config', 'syslog.json');
 const SYSLOG_RECENT = 50;
+
+// The team's decisions on the proposals: local state, kept out of git
+const DECISIONS_FILE = process.env.DECISIONS_FILE?.trim()
+  ? path.resolve(process.env.DECISIONS_FILE.trim())
+  : path.join(PROJECT_ROOT, 'data', 'decisions.json');
 
 let syslogReceiver: SyslogReceiver | null = null;
 // Security events received live; they are real, so they stay when another dataset is loaded
@@ -885,8 +891,11 @@ async function startServer() {
     res.json(supervisionFor(horizonOf(req.query.horizon_h)));
   });
 
-  // Team decisions on QoS proposals, kept in memory: nothing is applied to the equipment
-  const qosDecisions = new Map<string, QosDecision>();
+  // Team decisions on QoS, energy and security proposals, kept in a local file: nothing is applied to the equipment
+  const decisionStore = new DecisionStore(DECISIONS_FILE);
+  decisionStore.load();
+  if (decisionStore.lastError) console.warn(`[décisions] ${decisionStore.lastError}`);
+  const qosDecisions = decisionStore.decisions;
 
   const qosFor = (horizon: number): QosResponse =>
     runQosOptimizer({
@@ -972,18 +981,28 @@ async function startServer() {
       res.status(400).json({ error: 'Identifiant de recommandation manquant.' });
       return;
     }
-    if (status === null) {
-      qosDecisions.delete(id);
-      res.json({ id, decision: null });
-      return;
-    }
-    if (status !== 'validée' && status !== 'rejetée') {
+    if (status !== null && status !== 'validée' && status !== 'rejetée') {
       res.status(400).json({ error: 'Décision attendue : « validée », « rejetée » ou null pour annuler.' });
       return;
     }
-    const decision: QosDecision = { status, at: new Date().toISOString(), comment };
-    qosDecisions.set(id, decision);
-    res.json({ id, decision });
+    const decision = decisionStore.set(id, status, comment);
+    // A write failure keeps the decision in memory; the warning tells the team it will not survive a restart
+    res.json({ id, decision, saved: decisionStore.lastError === null, warning: decisionStore.lastError });
+  });
+
+  // Where the decisions are kept, and their history (most recent first)
+  app.get('/api/decisions', (req, res) => {
+    const limitRaw = Number(req.query.limit);
+    const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(10_000, Math.round(limitRaw))) : 200;
+    const payload: DecisionsResponse = {
+      file: decisionStore.filePath,
+      decisions: decisionStore.decisions.size,
+      history_length: decisionStore.historyLength,
+      last_error: decisionStore.lastError,
+      set_aside: decisionStore.setAside,
+      history: decisionStore.recentHistory(limit),
+    };
+    res.json(payload);
   });
 
   const reportState = (horizon: number): ReportState => ({

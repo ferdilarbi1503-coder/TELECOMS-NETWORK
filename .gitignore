@@ -13,6 +13,9 @@ dist-server/
 config/snmp.json
 # Configuration syslog réelle (adresses des équipements) : seul l'exemple est versionné
 config/syslog.json
+# Décisions de l'équipe (état local du réseau supervisé)
+data/decisions.json
+data/decisions.json.*
 
 # Journaux
 *.log

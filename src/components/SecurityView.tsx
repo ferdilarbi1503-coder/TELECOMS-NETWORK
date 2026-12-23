@@ -102,6 +102,8 @@ export function SecurityView({ refreshKey }: { refreshKey: string }) {
       });
       const body = await res.json();
       if (!res.ok) throw new Error(body?.error ?? 'Décision non enregistrée.');
+      // Kept in memory but not written to the decisions file: say so
+      setError(body?.warning ?? null);
       setResult((prev) => {
         if (!prev) return prev;
         const incidents = prev.incidents.map((i) => (i.id === inc.id ? { ...i, decision: body.decision } : i));
@@ -419,7 +421,7 @@ export function SecurityView({ refreshKey }: { refreshKey: string }) {
               {result.notes.map((n) => (
                 <li key={n}>{n}</li>
               ))}
-              <li>Les décisions sont gardées en mémoire par le serveur et perdues à son redémarrage.</li>
+              <li>Les décisions sont enregistrées par le serveur dans un fichier local (data/decisions.json), avec leur historique : elles sont conservées au redémarrage.</li>
             </ul>
           </div>
         </>

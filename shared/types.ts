@@ -868,6 +868,26 @@ export interface QosDecision {
   comment: string;
 }
 
+export interface DecisionHistoryItem {
+  id: string;
+  /** null: the decision was cancelled. */
+  status: QosDecision['status'] | null;
+  at: string;
+  comment: string;
+}
+
+export interface DecisionsResponse {
+  /** Local file the decisions are kept in. */
+  file: string;
+  decisions: number;
+  history_length: number;
+  /** Set when the file could not be read or written. */
+  last_error: string | null;
+  /** Where an unreadable file was moved at start-up. */
+  set_aside: string | null;
+  history: DecisionHistoryItem[];
+}
+
 export interface QosRecommendation {
   /** Stable while the proposal is unchanged: node, kind and proposed value. */
   id: string;

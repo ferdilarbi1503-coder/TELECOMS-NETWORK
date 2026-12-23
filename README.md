@@ -43,6 +43,7 @@ Copier `.env.example` en `.env`. Toutes les variables sont facultatives :
 | `SNMP_AUTOSTART` | `1` pour démarrer la collecte SNMP au lancement du serveur. |
 | `SYSLOG_CONFIG` | Chemin du fichier de configuration syslog (par défaut `config/syslog.json`). |
 | `SYSLOG_AUTOSTART` | `1` pour démarrer la réception syslog au lancement du serveur. |
+| `DECISIONS_FILE` | Fichier où sont enregistrées les décisions de l'équipe (par défaut `data/decisions.json`). |
 
 Le port est fixé à 3000 dans [server/config.ts](server/config.ts).
 
@@ -292,7 +293,7 @@ Le modèle ne voit que les alarmes, ni les mesures radio ni les KPI. Une panne q
 | Énergie | Une ligne par équipement : charge, proposition de veille et économie estimée, ou la raison de l'absence de proposition |
 | Sécurité | Une ligne par incident : gravité, période, réponse graduée et ses actions, effet sur le service, preuves |
 
-Les onglets QoS, Énergie et Sécurité indiquent pour chaque proposition la décision de l'équipe (« validée », « rejetée » ou « en attente »), avec sa date et son commentaire. Le classeur garde ainsi la trace de ce qui a été décidé. Les décisions sont gardées en mémoire par le serveur : elles disparaissent au redémarrage.
+Les onglets QoS, Énergie et Sécurité indiquent pour chaque proposition la décision de l'équipe (« validée », « rejetée » ou « en attente »), avec sa date et son commentaire. Le classeur garde ainsi la trace de ce qui a été décidé (voir « Décisions de l'équipe »).
 
 Les textes venant des fichiers importés sont écrits comme du texte et jamais comme des formules Excel.
 
@@ -334,7 +335,6 @@ L'onglet « Optimisation QoS » ([server/agents/qosOptimizer.ts](server/agents/q
 **Limites.**
 - Les équipements en panne sont exclus : il faut d'abord rétablir le service (voir Superviseur).
 - Sans SNR ni débit mesurés, les leviers correspondants sont marqués « non évalués ». C'est le cas des liaisons OpenRainER : seules les propositions fondées sur le niveau reçu y apparaissent.
-- Les décisions de l'équipe sont gardées en mémoire et perdues au redémarrage du serveur.
 
 ### Économie d'énergie
 
@@ -390,6 +390,18 @@ Les niveaux de réponse sont gradués : 1 surveiller, 2 vérifier, 3 contenir, 4
 - Le brouillage n'est recherché que sur les cellules dont le SNR est mesuré : il n'y en a pas dans les données OpenRainER.
 - Le jeu intégré charge un journal de sécurité de démonstration, généré par le programme et signalé comme tel dans l'interface. Ses adresses IP viennent des plages réservées à la documentation (RFC 5737). Il contient aussi une cellule brouillée, ENB-4G-03, et ce journal est retiré quand un autre jeu de données est chargé.
 
+### Décisions de l'équipe
+
+Les propositions QoS, les veilles et les réponses de sécurité sont validées ou rejetées par l'équipe ; la plateforme n'applique rien aux équipements. Les décisions sont enregistrées dans `data/decisions.json` ([server/decisionStore.ts](server/decisionStore.ts)) et sont donc conservées au redémarrage du serveur. La variable `DECISIONS_FILE` change l'emplacement du fichier.
+
+- Ce fichier décrit l'activité de votre réseau : il n'est pas versionné.
+- Il contient la décision en cours de chaque proposition (statut, date, commentaire) et l'historique de toutes les décisions et annulations, dans la limite des 10 000 plus récentes. `GET /api/decisions` donne cet historique.
+- Chaque enregistrement écrit d'abord un fichier temporaire, puis le renomme : un arrêt brutal ne laisse jamais un fichier à moitié écrit.
+- Un fichier illisible au démarrage est renommé (`decisions.json.illisible-<date>`) et jamais écrasé.
+- Si l'écriture échoue (disque plein, droits), la décision reste en mémoire et l'écran affiche un avertissement : elle sera perdue au redémarrage.
+
+Une décision est liée à l'identifiant de la proposition, qui dépend de l'équipement et de la valeur proposée. Si les mesures changent la proposition, la nouvelle proposition est « en attente » ; l'ancienne décision reste dans l'historique.
+
 ## Limites connues
 
 - **Jeu synthétique intégré** : `useSample` charge des journaux générés par programme (`server/agents/sampleLogs.ts`), pas des mesures réelles.
@@ -418,6 +430,7 @@ Les niveaux de réponse sont gradués : 1 surveiller, 2 vérifier, 3 contenir, 4
 | GET | `/api/security` | Sécurité : événements, incidents et réponses graduées proposées |
 | POST | `/api/security/upload` | Injection d'un journal de sécurité (`fileName`, `content`, `mode` : `replace` ou `append`) |
 | POST | `/api/security/decision` | Décision de l'équipe sur la réponse à un incident (mêmes champs que `/api/qos/decision`) |
+| GET | `/api/decisions` | Fichier des décisions, nombre de décisions en cours et historique, du plus récent au plus ancien (`limit`, défaut 200) |
 | GET | `/api/agents/presets` | Préréglages des 6 technologies radio |
 | GET | `/api/snmp/status` | État de la collecte SNMP (équipements, dernières valeurs, traps), sans aucun secret |
 | POST | `/api/snmp/start` | Démarre la collecte SNMP selon `config/snmp.json` |

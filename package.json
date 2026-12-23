@@ -9,7 +9,7 @@
     "build": "vite build && tsc -p tsconfig.server.json",
     "start": "node dist-server/server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test --test-timeout=30000 tests/agents.test.ts tests/excel.test.ts tests/snmp.test.ts tests/prediction.test.ts tests/report.test.ts tests/supervisor.test.ts tests/qos.test.ts tests/energy.test.ts tests/security.test.ts tests/syslog.test.ts"
+    "test": "tsx --test --test-timeout=30000 tests/agents.test.ts tests/excel.test.ts tests/snmp.test.ts tests/prediction.test.ts tests/report.test.ts tests/supervisor.test.ts tests/qos.test.ts tests/energy.test.ts tests/security.test.ts tests/syslog.test.ts tests/decisions.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.12.0",
