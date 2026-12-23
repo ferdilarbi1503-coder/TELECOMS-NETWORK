@@ -18,7 +18,8 @@ export interface SampleProfile {
     | 'antenna_misalignment'
     | 'tx_degradation'
     | 'interference'
-    | 'congestion';
+    | 'congestion'
+    | 'low_traffic';
 }
 
 export const DEFAULT_SAMPLE_PROFILES: SampleProfile[] = [
@@ -36,6 +37,9 @@ export const DEFAULT_SAMPLE_PROFILES: SampleProfile[] = [
   { node_id: 'GNB-5G-03', site: [33.5228, -7.6440], tech_type: 'nr_5g_3500', distance_km: 0.25, frequency_ghz: 3.5, bandwidth_mhz: 100, tx_power_dbm: 43, modulation: 16, scenario: 'congestion' },
   { node_id: 'MMW-LINK-01', site: [34.0150, -6.8300], tech_type: 'mmwave_60ghz', distance_km: 0.65, frequency_ghz: 60, bandwidth_mhz: 200, tx_power_dbm: 20, modulation: 64, scenario: 'normal' },
   { node_id: 'MMW-LINK-02', site: [35.7700, -5.8000], tech_type: 'mmwave_60ghz', distance_km: 0.85, frequency_ghz: 60, bandwidth_mhz: 200, tx_power_dbm: 20, modulation: 64, scenario: 'rain_fade' },
+  // Low traffic: a capacity carrier next to ENB-4G-01, and an isolated rural 5G cell
+  { node_id: 'ENB-4G-02', site: [33.5957, -7.6180], tech_type: 'lte_1800', distance_km: 0.8, frequency_ghz: 1.8, bandwidth_mhz: 20, tx_power_dbm: 46, modulation: 16, scenario: 'low_traffic' },
+  { node_id: 'GNB-5G-05', site: [33.2600, -7.5800], tech_type: 'nr_5g_3500', distance_km: 0.3, frequency_ghz: 3.5, bandwidth_mhz: 100, tx_power_dbm: 43, modulation: 16, scenario: 'low_traffic' },
 ];
 
 export function generateSampleEquipmentLogs(seed = 42, stepsPerNode = 48): EquipmentLogEntry[] {
@@ -97,6 +101,9 @@ export function generateSampleEquipmentLogs(seed = 42, stepsPerNode = 48): Equip
         snr -= 1.8 + 2.6 * progress;
         ber = 8e-6 * Math.pow(10, 0.4 * progress);
         latency += 3.2 * progress;
+      } else if (profile.scenario === 'low_traffic') {
+        // Few users: the cell carries a small share of its capacity
+        loadRatio = (profile.tech_type === 'lte_1800' ? 0.04 : 0.12) + 0.02 * Math.sin((t / 12) * Math.PI) + rng.normal(0, 0.008);
       } else if (profile.scenario === 'congestion') {
         // RF healthy, load soaring past M/M/1 knee -> CRITIQUE
         loadRatio = 0.72 + 0.24 * progress + rng.normal(0, 0.015);
@@ -104,7 +111,7 @@ export function generateSampleEquipmentLogs(seed = 42, stepsPerNode = 48): Equip
         temp += 11 * progress;
       }
 
-      loadRatio = clip(loadRatio, 0.12, 0.98);
+      loadRatio = clip(loadRatio, 0.02, 0.98);
       const throughput = clip(capacity * loadRatio, 5, capacity * 1.0);
       const txRate = clip(throughput * rng.uniform(0.99, 1.02), 5, capacity * 1.03);
       const packetLoss = clip(

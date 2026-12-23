@@ -7,7 +7,7 @@ Plateforme web de supervision et de maintenance préventive des **systèmes radi
 
 Elle lit les mesures et les alarmes des équipements (import Excel ou CSV, collecte SNMP). Elle les compare à un bilan de liaison théorique et classe chaque équipement en **normal**, **risque** ou **critique**, avec des actions préventives. Elle estime aussi le risque de panne à quelques heures.
 
-Le **superviseur radio** réunit ces analyses pour l'équipe Télécom. Il détecte les dégradations avant la panne, les cellules et liaisons qui vont saturer et le brouillage entre sites voisins. Il donne les causes probables avec leurs preuves, propose des actions correctives et classe les interventions par priorité (voir « Superviseur radio »). L'**optimisation de la QoS** propose ensuite des réglages de modulation, de puissance, de beamforming et de ressources radio, que l'équipe valide ou rejette (voir « Optimisation de la QoS »).
+Le **superviseur radio** réunit ces analyses pour l'équipe Télécom. Il détecte les dégradations avant la panne, les cellules et liaisons qui vont saturer et le brouillage entre sites voisins. Il donne les causes probables avec leurs preuves, propose des actions correctives et classe les interventions par priorité (voir « Superviseur radio »). L'**optimisation de la QoS** propose ensuite des réglages de modulation, de puissance, de beamforming et de ressources radio, que l'équipe valide ou rejette (voir « Optimisation de la QoS »). L'**économie d'énergie** propose la mise en veille des cellules peu chargées, avec un gain estimé (voir « Économie d'énergie »).
 
 Les équipements hors de ce périmètre sont reconnus et listés comme « hors périmètre », mais exclus des analyses : cœur de réseau (MME, SMF, AMF…), transport optique (fibre, DWDM, SDH) et routeurs IP.
 
@@ -296,6 +296,29 @@ L'onglet « Optimisation QoS » ([server/agents/qosOptimizer.ts](server/agents/q
 - Sans SNR ni débit mesurés, les leviers correspondants sont marqués « non évalués ». C'est le cas des liaisons OpenRainER : seules les propositions fondées sur le niveau reçu y apparaissent.
 - Les décisions de l'équipe sont gardées en mémoire et perdues au redémarrage du serveur.
 
+### Économie d'énergie
+
+L'onglet « Énergie » ([server/agents/energySaving.ts](server/agents/energySaving.ts)) repère les périodes de faible activité de chaque cellule dans la charge mesurée (débit / capacité). Il propose une mise en veille, que l'équipe valide ou rejette. La plateforme n'envoie rien aux équipements.
+
+| Proposition | Condition |
+|---|---|
+| Veille de la cellule | Charge sous 20 % pendant au moins 60 min d'affilée. Une cellule mesurée à moins de 1 km (couverture supposée commune) reprend le trafic : sa charge maximale, plus le trafic repris, doit rester sous 70 %. Aucune veille n'est proposée si une cellule proche est congestionnée, car la cellule doit rester disponible pour la délester. |
+| Veille partielle | Charge sous 30 % pendant au moins 60 min. Une branche d'émission est coupée (MIMO 2×2 → 1 voie) ; en 5G, une partie des voies d'antenne et la veille de symboles ; en 2G, les TRX de trafic, en gardant le TRX BCCH. La cellule reste en service avec un débit crête réduit. |
+
+Quand les deux sont possibles, la proposition qui économise le plus est retenue et l'autre est citée comme alternative. Chaque proposition indique la période de faible activité, les preuves, une précaution et la règle de réveil.
+
+**Estimation du gain.** Le gain vient du modèle de consommation EARTH d'une macro-station (G. Auer et al., « How much energy is needed to run a wireless network? », IEEE Wireless Communications, 2011) :
+- en service, P = N·(P0 + Δp·P_émise), avec N = 2 chaînes par cellule, P0 = 130 W, Δp = 4,7 et la puissance émise mesurée ;
+- en veille, P = N·75 W ;
+- le surcoût de la cellule qui reprend le trafic est déduit.
+
+Ce sont des estimations, pas des relevés de compteur. Pour une antenne active 5G, le modèle sous-estime la consommation. Avec ces valeurs, la veille complète ne l'emporte que si la cellule qui reprend le trafic a une capacité bien plus grande.
+
+**Limites.**
+- Les heures creuses habituelles ne sont données que si l'historique couvre au moins 24 h ; sinon, le gain est calculé sur la période observée.
+- Les faisceaux hertziens ne sont jamais mis en veille, car la liaison serait coupée. La réduction de puissance rayonnée relève de l'ATPC (onglet Optimisation QoS). Les liaisons OpenRainER n'ont donc aucune proposition.
+- Le jeu intégré contient deux cellules peu chargées pour la démonstration : ENB-4G-02, à côté de ENB-4G-01, et GNB-5G-05, isolée.
+
 ## Limites connues
 
 - **Jeu synthétique intégré** : `useSample` charge des journaux générés par programme (`server/agents/sampleLogs.ts`), pas des mesures réelles.
@@ -319,6 +342,8 @@ L'onglet « Optimisation QoS » ([server/agents/qosOptimizer.ts](server/agents/q
 | GET | `/api/supervision` | Superviseur radio : dégradations, congestion, brouillage, causes probables, actions proposées et priorités (`horizon_h` du risque de panne, défaut 6) |
 | GET | `/api/qos` | Optimisation de la QoS : propositions de modulation, puissance, beamforming et ressources radio, avec leur décision |
 | POST | `/api/qos/decision` | Décision de l'équipe sur une proposition (`id`, `status` : `validée`, `rejetée` ou `null` pour annuler, `comment`) |
+| GET | `/api/energy` | Économie d'énergie : périodes de faible activité, propositions de veille et gain estimé |
+| POST | `/api/energy/decision` | Décision de l'équipe sur une proposition de veille (mêmes champs que `/api/qos/decision`) |
 | GET | `/api/agents/presets` | Préréglages des 6 technologies radio |
 | GET | `/api/snmp/status` | État de la collecte SNMP (équipements, dernières valeurs, traps), sans aucun secret |
 | POST | `/api/snmp/start` | Démarre la collecte SNMP selon `config/snmp.json` |

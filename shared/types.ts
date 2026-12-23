@@ -913,6 +913,77 @@ export interface QosNode {
   not_assessable: string[];
 }
 
+// ===========================================================================
+// Energy saving: cell sleep and partial sleep during low activity
+// ===========================================================================
+
+export interface EnergyAction {
+  /** Stable while the proposal is unchanged: node, kind and the absorbing cell. */
+  id: string;
+  node_id: string;
+  kind: 'veille_cellule' | 'veille_partielle';
+  action: string;
+  /** Low-activity period the proposal rests on. */
+  window: string;
+  /** Estimated saving while the action is applied (power model, not a meter reading). */
+  saving_w: number;
+  /** Over the low-activity time observed in the history. */
+  saving_kwh_observed: number;
+  /** Per day, only when the history covers at least 24 h. */
+  saving_kwh_day: number | null;
+  absorbed_by: string | null;
+  evidence: string[];
+  precaution: string;
+  wake_up: string;
+  confidence: 'élevée' | 'moyenne' | 'faible';
+  team: SupervisionTeam;
+  decision: QosDecision | null;
+}
+
+export interface EnergyNode {
+  node_id: string;
+  system: RadioSystem | null;
+  tech_label: string | null;
+  load_avg_pct: number | null;
+  load_min_pct: number | null;
+  /** Share of the observed time under the low-activity threshold. */
+  low_share_pct: number | null;
+  observed_h: number;
+  /** Hours of the day with a low median load (history ≥ 24 h only). */
+  low_hours: number[] | null;
+  tx_w: number | null;
+  /** Estimated input power at the average load. */
+  power_w: number | null;
+  action: EnergyAction | null;
+  /** Why no action is proposed. */
+  reason: string | null;
+}
+
+export interface EnergyResponse {
+  generated_at: string;
+  source_name: string;
+  model: { name: string; reference: string; n_trx: number; p0_w: number; delta_p: number; p_sleep_w: number };
+  low_load_pct: number;
+  partial_load_pct: number;
+  absorb_max_pct: number;
+  overlap_km: number;
+  min_window_min: number;
+  counts: {
+    cells: number;
+    links: number;
+    candidates: number;
+    full_sleep: number;
+    partial_sleep: number;
+    not_measured: number;
+    validated: number;
+    rejected: number;
+  };
+  total_saving_w: number;
+  total_saving_kwh_observed: number;
+  notes: string[];
+  nodes: EnergyNode[];
+}
+
 export interface QosResponse {
   generated_at: string;
   source_name: string;

@@ -409,7 +409,7 @@ test('sample radio network: healthy FH and base stations of every generation are
   const a3 = runAnomalyDetectionAgent(a1, runTheoreticalSimAgent(TECH_PRESETS.microwave_18ghz, a1), DEFAULT_ANOMALY_THRESHOLDS);
   for (const p of DEFAULT_SAMPLE_PROFILES) {
     const status = a3.assessments.find((a) => a.node_id === p.node_id)!.status;
-    if (p.scenario === 'normal') assert.equal(status, 'normal', `${p.node_id} (${p.tech_type})`);
+    if (p.scenario === 'normal' || p.scenario === 'low_traffic') assert.equal(status, 'normal', `${p.node_id} (${p.tech_type})`);
     else assert.notEqual(status, 'normal', `${p.node_id} (${p.scenario})`);
   }
   const techs = new Set(DEFAULT_SAMPLE_PROFILES.map((p) => p.tech_type));

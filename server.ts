@@ -22,6 +22,7 @@ import type {
   SupervisionResponse,
   QosDecision,
   QosResponse,
+  EnergyResponse,
   FullPipelineResult,
   HealthResponse,
   SnmpStatusResponse,
@@ -55,6 +56,7 @@ import { generateGeminiBrief, isGeminiConfigured } from './server/agents/geminiA
 import { runFailurePrediction } from './server/agents/failurePredictionAgent.js';
 import { runSupervisor } from './server/agents/supervisorAgent.js';
 import { runQosOptimizer } from './server/agents/qosOptimizer.js';
+import { runEnergySaving } from './server/agents/energySaving.js';
 import { buildDashboard, buildMaintenanceWorkbook, type ReportState } from './server/reports/maintenanceReport.js';
 import {
   ExcelImportError,
@@ -758,7 +760,18 @@ async function startServer() {
     res.json(qosFor(horizonOf(req.query.horizon_h)));
   });
 
-  app.post('/api/qos/decision', (req, res) => {
+  app.get('/api/energy', (req, res) => {
+    const payload: EnergyResponse = runEnergySaving({
+      sourceName: agent1State.source_name,
+      entries: rawLogEntries,
+      supervision: supervisionFor(horizonOf(req.query.horizon_h)),
+      decisions: qosDecisions,
+    });
+    res.json(payload);
+  });
+
+  // One decision store for QoS and energy proposals (their ids never collide)
+  app.post(['/api/qos/decision', '/api/energy/decision'], (req, res) => {
     const id = typeof req.body?.id === 'string' ? req.body.id.trim().slice(0, 300) : '';
     const status = req.body?.status;
     const comment = typeof req.body?.comment === 'string' ? req.body.comment.trim().slice(0, 500) : '';
