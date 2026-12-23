@@ -65,12 +65,18 @@ L'agent 2 propose 6 préréglages, un par technologie. Les valeurs de chaque pr�
 
 | Préréglage | Système | Point de référence | Affaiblissement et disponibilité |
 |---|---|---|---|
-| FH 18 GHz | Faisceau hertzien | Bond de 10 km, 256-QAM | Espace libre (ITU-R P.525), pluie (P.838), gaz (P.676), évanouissements Vigants-Barnett |
+| FH 18 GHz | Faisceau hertzien | Bond de 10 km, 256-QAM | Espace libre (ITU-R P.525), pluie (P.838-3), gaz (P.676, par plage de fréquence), trajets multiples Vigants-Barnett |
 | mmWave 60 GHz | Faisceau hertzien | Bond de 0,7 km, 64-QAM | Idem |
 | 2G GSM 900 | Accès radio | Terminal à 3 km, porteuse de 200 kHz | 3GPP TR 38.901 UMa NLOS, masquage log-normal σ = 8 dB |
 | 3G UMTS 2100 | Accès radio | Terminal à 1 km, QPSK | Idem |
 | 4G LTE 1800 | Accès radio | Terminal à 0,8 km, 20 MHz, 16-QAM | Idem |
 | 5G NR 3,5 GHz | Accès radio | Terminal à 0,3 km, 100 MHz, 16-QAM | Idem |
+
+Pour les faisceaux hertziens :
+
+- **Pluie :** A = k·R^α·d. Les coefficients k et α sont calculés à la fréquence de la liaison par les équations de l'ITU-R P.838-3, en polarisation horizontale. La pluie est supposée uniforme sur tout le bond.
+- **Disponibilité :** P_coupure = c·(f/4)·D³·10⁻⁵·10^(−M/10), avec f en GHz, D en miles et M la marge par temps clair (Vigants, Bell System Technical Journal, 1975). Elle porte sur les trajets multiples du mois le plus défavorable, avec c = 1 (climat et terrain moyens). Les coupures dues à la pluie n'y sont pas comptées.
+- **Domaine de validité :** sous 20 dB de marge, la disponibilité est signalée comme indicative.
 
 Pour l'accès radio, le calcul porte sur la liaison descendante de la station de base vers un terminal de référence :
 

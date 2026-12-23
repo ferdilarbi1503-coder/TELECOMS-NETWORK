@@ -177,25 +177,57 @@ export function computeMQamBer(ebN0Db: number, M: ModulationOrder): number {
   return clip(pb, 1e-12, 0.5);
 }
 
-/** Simplified ITU-R P.838 specific rain attenuation gamma_R = k * R^alpha (dB/km). */
+/** ITU-R P.838-3, tables 1 and 3 (horizontal polarization): [a, b, c] terms, slope m and offset c. */
+const P838_KH = {
+  terms: [
+    [-5.3398, -0.10008, 1.13098],
+    [-0.35351, 1.2697, 0.454],
+    [-0.23789, 0.86036, 0.15354],
+    [-0.94158, 0.64552, 0.16817],
+  ],
+  m: -0.18961,
+  c: 0.71147,
+};
+const P838_ALPHA_H = {
+  terms: [
+    [-0.14318, 1.82442, -0.55187],
+    [0.29591, 0.77564, 0.19822],
+    [0.32177, 0.63773, 0.13164],
+    [-5.3761, -0.9623, 1.47828],
+    [16.1721, -3.2998, 3.4399],
+  ],
+  m: 0.67849,
+  c: -1.95537,
+};
+
+/**
+ * Rain coefficients k and alpha of ITU-R P.838-3 (1 to 1000 GHz), equations (2) and (3).
+ * Horizontal polarization: the logs do not give the polarization, and it is the more attenuated
+ * one at the rain rates that matter.
+ */
+export function rainCoefficients(freqGhz: number): { k: number; alpha: number } {
+  const x = Math.log10(clip(freqGhz, 1, 1000));
+  const fit = (t: typeof P838_KH) =>
+    t.terms.reduce((sum, [a, b, c]) => sum + a * Math.exp(-(((x - b) / c) ** 2)), t.m * x + t.c);
+  return { k: Math.pow(10, fit(P838_KH)), alpha: fit(P838_ALPHA_H) };
+}
+
+/** Specific rain attenuation gamma_R = k * R^alpha (dB/km). */
 function rainSpecificLossDbPerKm(freqGhz: number, rainRateMmh: number): number {
   if (rainRateMmh <= 0) return 0;
-  let k = 0.0001;
-  let alpha = 1.0;
-  if (freqGhz >= 50) {
-    k = 0.78;
-    alpha = 0.75;
-  } else if (freqGhz >= 15) {
-    k = 0.075;
-    alpha = 1.09;
-  } else if (freqGhz >= 6) {
-    k = 0.01;
-    alpha = 1.2;
-  } else {
-    k = 0.0008;
-    alpha = 1.0;
-  }
+  const { k, alpha } = rainCoefficients(freqGhz);
   return k * Math.pow(rainRateMmh, alpha);
+}
+
+/** Vigants climate and terrain coefficient: 4 over water, 1 average, 0.25 mountains and dry climate. */
+const VIGANTS_CLIMATE = 1;
+const KM_PER_MILE = 1.609344;
+/** The deep-fading law holds for fades deeper than 20 dB (relative amplitude L < 0.1). */
+const VIGANTS_MIN_FADE_DB = 20;
+
+/** Multipath occurrence factor of a heavy fading month: r = c * (f/4) * D^3 * 1e-5, D in miles (Vigants, 1975). */
+export function multipathOccurrence(freqGhz: number, distKm: number, climate = VIGANTS_CLIMATE): number {
+  return climate * (freqGhz / 4) * Math.pow(distKm / KM_PER_MILE, 3) * 1e-5;
 }
 
 /** Atmospheric gas attenuation (ITU-R P.676 approx, notably O2 resonance at 60 GHz). */
@@ -240,7 +272,8 @@ export function computeTheoreticalLink(
   }
   const gammaRain = rainSpecificLossDbPerKm(params.frequency_ghz, params.rain_rate_mmh);
   const gammaAtm = atmosphericLossDbPerKm(params.frequency_ghz);
-  extraLossDb = (gammaRain + gammaAtm) * distKm;
+  const rainOnlyDb = gammaRain * distKm;
+  extraLossDb = rainOnlyDb + gammaAtm * distKm;
 
   const totalPathLossDb =
     params.tx_loss_db + params.rx_loss_db + params.misc_loss_db + fsplDb + extraLossDb;
@@ -281,18 +314,26 @@ export function computeTheoreticalLink(
   const offeredTraffic = params.num_channels * rho;
   const blockingProb = erlangB(offeredTraffic, params.num_channels);
 
-  // Microwave: fade-margin outage (Vigants-Barnett simplified).
+  // Microwave: multipath outage of a heavy fading month, P_out = r * 10^(-M/10) (Vigants-Barnett).
+  // M is the clear-air margin: multipath fading and heavy rain do not occur together.
   // Base station: cell-edge coverage with log-normal shadowing, σ = 8 dB: P_out = Q(M / σ).
   const SHADOWING_DB = 8;
+  const clearAirMarginDb = fadeMarginDb + rainOnlyDb;
+  const occurrence = multipathOccurrence(params.frequency_ghz, distKm);
   const outageProb = isAccess
     ? clip(0.5 * erfc(fadeMarginDb / (SHADOWING_DB * Math.SQRT2)), 0, 0.5)
-    : Math.min(0.5, 0.05 * Math.pow(10, -fadeMarginDb / 10));
-  const availabilityPct = clip((1 - outageProb) * 100, 50, 99.9999);
+    : clearAirMarginDb <= 0
+      ? 1
+      : clip(occurrence * Math.pow(10, -clearAirMarginDb / 10), 0, 1);
+  const availabilityPct = clip((1 - outageProb) * 100, 0, 99.9999);
 
   const assumptions: string[] = [
     isAccess
       ? `Station de base : liaison descendante vers un terminal de référence à d = ${distKm} km, affaiblissement 3GPP TR 38.901 UMa NLOS (h_UT = 1,5 m), disponibilité = couverture avec masquage log-normal σ = ${SHADOWING_DB} dB.`
-      : 'Faisceau hertzien : espace libre ITU-R P.525, pertes pluie ITU-R P.838 et gaz ITU-R P.676 simplifiées, disponibilité Vigants-Barnett simplifiée.',
+      : 'Faisceau hertzien : espace libre ITU-R P.525, pluie ITU-R P.838-3 (polarisation horizontale, pluie uniforme sur le bond), gaz ITU-R P.676 par plage de fréquence.',
+    ...(isAccess
+      ? []
+      : ['Disponibilité : trajets multiples du mois le plus défavorable (Vigants-Barnett, climat et terrain moyens, c = 1), avec la marge par temps clair. Les coupures dues à la pluie n’y sont pas comptées.']),
     'Bruit thermique calculé à T₀ = 290 K (N₀ = −174 dBm/Hz + NF).',
     'Capacité de Shannon-Hartley SISO idéale en canal AWGN (sans gain MIMO spatial).',
     `Taux d’erreur binaire ${params.modulation}-QAM calculé en canal AWGN pur (sans fading sélectif ni gain FEC).`,
@@ -325,6 +366,18 @@ export function computeTheoreticalLink(
           status: 'ok',
           detail: `FSPL = 92,45 + 20·log10(d_km) + 20·log10(f_GHz) ; N = −174 + 10·log10(${bwHz.toExponential(1)} Hz) + NF.`,
         },
+    ...(isAccess
+      ? []
+      : [
+          {
+            name: 'Trajets multiples Vigants-Barnett (GHz, miles)',
+            status: (clearAirMarginDb < VIGANTS_MIN_FADE_DB ? 'warning' : 'ok') as 'ok' | 'warning',
+            detail:
+              clearAirMarginDb < VIGANTS_MIN_FADE_DB
+                ? `Marge par temps clair de ${clearAirMarginDb.toFixed(1)} dB, sous les ${VIGANTS_MIN_FADE_DB} dB du domaine de validité : disponibilité indicative.`
+                : `Marge par temps clair de ${clearAirMarginDb.toFixed(1)} dB, dans le domaine de validité (≥ ${VIGANTS_MIN_FADE_DB} dB).`,
+          },
+        ]),
     {
       name: 'Capacité Shannon (MHz → Mbps)',
       status: 'ok',
@@ -359,6 +412,28 @@ export function computeTheoreticalLink(
           unit: 'dB',
           note: `Pertes pluie/gaz ITU-R P.838/P.676 ajoutées : ${extraLossDb.toFixed(2)} dB`,
         },
+    ...(isAccess
+      ? []
+      : [
+          {
+            id: 'rain',
+            label: 'Atténuation par la pluie — ITU-R P.838-3',
+            formula: 'A_pluie = k·R^α·d',
+            substitution: `${rainCoefficients(params.frequency_ghz).k.toFixed(4)} · ${params.rain_rate_mmh}^${rainCoefficients(params.frequency_ghz).alpha.toFixed(4)} · ${distKm.toFixed(2)}`,
+            result: rainOnlyDb.toFixed(2),
+            unit: 'dB',
+            note: 'Coefficients k et α de la polarisation horizontale, calculés à la fréquence de la liaison.',
+          },
+          {
+            id: 'multipath',
+            label: 'Coupure par trajets multiples — Vigants-Barnett',
+            formula: 'P_out = c·(f_GHz/4)·D_miles³·10⁻⁵·10^(−M/10)',
+            substitution: `${occurrence.toExponential(2)} · 10^(−${clearAirMarginDb.toFixed(2)}/10)`,
+            result: outageProb.toExponential(2),
+            unit: 'du temps',
+            note: `Mois le plus défavorable, marge par temps clair M = ${clearAirMarginDb.toFixed(2)} dB. Disponibilité : ${availabilityPct.toFixed(4)} %.`,
+          },
+        ]),
     {
       id: 'link_budget',
       label: 'Bilan de liaison — Puissance reçue (RSL)',

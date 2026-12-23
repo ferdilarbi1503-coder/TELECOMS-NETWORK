@@ -9,6 +9,8 @@ import {
 import {
   TECH_PRESETS,
   computeTheoreticalLink,
+  multipathOccurrence,
+  rainCoefficients,
   runTheoreticalSimAgent,
 } from '../server/agents/theoreticalSimAgent.js';
 import {
@@ -139,6 +141,28 @@ test('Agent 2 theoretical link formulas are dimensionally consistent and flag sa
   const gsm = computeTheoreticalLink('BTS-REF', TECH_PRESETS.gsm_900);
   const umts = computeTheoreticalLink('NODEB-REF', TECH_PRESETS.umts_2100);
   assert.ok(gsm.effective_capacity_mbps < umts.effective_capacity_mbps);
+});
+
+test('Microwave rain and multipath models match their published values', () => {
+  // ITU-R P.838-3, table 5 (horizontal polarization)
+  for (const [f, k, alpha] of [[6, 0.0007056, 1.59], [18, 0.07078, 1.0818], [38, 0.4001, 0.8816], [60, 0.8606, 0.7656], [80, 1.1704, 0.7115]]) {
+    const r = rainCoefficients(f);
+    assert.ok(Math.abs(r.k / k - 1) < 0.002, `k(${f}) = ${r.k}`);
+    assert.ok(Math.abs(r.alpha - alpha) < 0.001, `alpha(${f}) = ${r.alpha}`);
+  }
+  // Vigants (1975): 26 miles, c = 1, 40 dB fade: 47 s at 4 GHz and 71 s at 6 GHz in a 31-day month
+  const seconds = (f: number) => multipathOccurrence(f, 26 * 1.609344) * 1e-4 * 2.68e6;
+  assert.equal(Math.round(seconds(4)), 47);
+  assert.equal(Math.round(seconds(6)), 71);
+
+  // Outage grows with the cube of the distance; rain does not reduce the clear-air margin used
+  const p = { ...TECH_PRESETS.microwave_18ghz, tx_power_dbm: 34 };
+  const dry = computeTheoreticalLink('A', { ...p, rain_rate_mmh: 0 });
+  const wet = computeTheoreticalLink('A', { ...p, rain_rate_mmh: 30 });
+  assert.equal(dry.estimated_availability_pct, wet.estimated_availability_pct);
+  assert.ok(wet.theoretical_rx_dbm < dry.theoretical_rx_dbm);
+  // A link without margin is down
+  assert.equal(computeTheoreticalLink('B', { ...p, tx_power_dbm: -40 }).estimated_availability_pct, 0);
 });
 
 test('Agent 3 supports configurable thresholds, aligned delta references, standalone BER action, and uncertainty', () => {
