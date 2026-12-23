@@ -21,6 +21,7 @@ import type {
   FailurePredictionResponse,
   SupervisionResponse,
   DecisionsResponse,
+  OverviewResponse,
   QosResponse,
   EnergyResponse,
   SecurityEvent,
@@ -69,6 +70,7 @@ import { runEnergySaving } from './server/agents/energySaving.js';
 import { runSecurityAnalysis } from './server/agents/securityAgent.js';
 import { parseSecurityLog, sampleSecurityLog, securityEventsFromAlarms } from './server/agents/securityLog.js';
 import { buildDashboard, buildMaintenanceWorkbook, type ReportState } from './server/reports/maintenanceReport.js';
+import { buildOverview } from './server/reports/overview.js';
 import {
   ExcelImportError,
   MAX_EXCEL_BYTES,
@@ -897,11 +899,11 @@ async function startServer() {
   if (decisionStore.lastError) console.warn(`[décisions] ${decisionStore.lastError}`);
   const qosDecisions = decisionStore.decisions;
 
-  const qosFor = (horizon: number): QosResponse =>
+  const qosFor = (horizon: number, sup: SupervisionResponse = supervisionFor(horizon)): QosResponse =>
     runQosOptimizer({
       sourceName: agent1State.source_name,
       entries: rawLogEntries,
-      supervision: supervisionFor(horizon),
+      supervision: sup,
       thresholds: agent3State.thresholds_used,
       decisions: qosDecisions,
     });
@@ -910,11 +912,11 @@ async function startServer() {
     res.json(qosFor(horizonOf(req.query.horizon_h)));
   });
 
-  const energyFor = (horizon: number): EnergyResponse =>
+  const energyFor = (horizon: number, sup: SupervisionResponse = supervisionFor(horizon)): EnergyResponse =>
     runEnergySaving({
       sourceName: agent1State.source_name,
       entries: rawLogEntries,
-      supervision: supervisionFor(horizon),
+      supervision: sup,
       decisions: qosDecisions,
     });
 
@@ -922,7 +924,7 @@ async function startServer() {
     res.json(energyFor(horizonOf(req.query.horizon_h)));
   });
 
-  const securityReport = (horizon: number): SecurityReport =>
+  const securityReport = (horizon: number, sup: SupervisionResponse = supervisionFor(horizon)): SecurityReport =>
     runSecurityAnalysis({
       sourceName: agent1State.source_name,
       events: [...securityEvents, ...syslogSecurityEvents, ...securityEventsFromAlarms(radioAlarms())],
@@ -930,7 +932,7 @@ async function startServer() {
       logSynthetic: securityLogSynthetic,
       syslogRunning: Boolean(syslogReceiver?.running),
       entries: rawLogEntries,
-      supervision: supervisionFor(horizon),
+      supervision: sup,
       decisions: qosDecisions,
     });
 
@@ -1015,11 +1017,29 @@ async function startServer() {
   });
 
   // The Excel report also carries the optimisation, energy and security results with the team's decisions
-  const fullReportState = (horizon: number): ReportState => ({
-    ...reportState(horizon),
-    qos: qosFor(horizon),
-    energy: energyFor(horizon),
-    security: securityReport(horizon),
+  const fullReportState = (horizon: number): ReportState => {
+    const sup = supervisionFor(horizon);
+    return {
+      ...reportState(horizon),
+      qos: qosFor(horizon, sup),
+      energy: energyFor(horizon, sup),
+      security: securityReport(horizon, sup),
+    };
+  };
+
+  // What waits for a decision in the QoS, energy and security modules, and the live collection state
+  app.get('/api/overview', (req, res) => {
+    const horizon = horizonOf(req.query.horizon_h);
+    const sup = supervisionFor(horizon);
+    const payload: OverviewResponse = buildOverview({
+      sourceName: agent1State.source_name,
+      qos: qosFor(horizon, sup),
+      energy: energyFor(horizon, sup),
+      security: securityReport(horizon, sup),
+      snmp: snmpStatus(),
+      syslog: syslogStatus(),
+    });
+    res.json(payload);
   });
 
   app.get('/api/dashboard', (req, res) => {

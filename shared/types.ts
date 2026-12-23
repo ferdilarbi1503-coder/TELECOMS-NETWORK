@@ -565,6 +565,41 @@ export interface DashboardResponse {
   };
 }
 
+/** A proposal or incident waiting for the team's decision, as listed on the dashboard. */
+export interface OverviewPendingItem {
+  id: string;
+  node: string;
+  title: string;
+  detail: string;
+  /** Security incidents only. */
+  severity?: 'critique' | 'élevée' | 'moyenne' | 'faible';
+}
+
+/** What waits for a decision across QoS, energy and security, and the state of live collection. */
+export interface OverviewResponse {
+  generated_at: string;
+  source_name: string;
+  security: {
+    incidents: number;
+    pending: number;
+    pending_by_severity: { critique: number; elevee: number; moyenne: number; faible: number };
+    top: OverviewPendingItem[];
+    log_synthetic: boolean;
+  };
+  qos: { proposals: number; pending: number; top: OverviewPendingItem[] };
+  energy: {
+    proposals: number;
+    pending: number;
+    /** Estimated saving of the proposals still waiting for a decision (power model, not a meter). */
+    pending_saving_w: number;
+    top: OverviewPendingItem[];
+  };
+  live: {
+    snmp: { configured: boolean; running: boolean; targets: number; traps_received: number; last_analysis_at: string | null };
+    syslog: { configured: boolean; running: boolean; received: number; refused: number; security_events: number };
+  };
+}
+
 // ===========================================================================
 // SNMP collection (polling + trap receiver)
 // ===========================================================================

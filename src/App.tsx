@@ -30,6 +30,7 @@ import {
 import { Agent2TheoreticalView } from './components/Agent2TheoreticalView';
 import { Agent3AnomaliesView } from './components/Agent3AnomaliesView';
 import { DashboardPanel } from './components/DashboardPanel';
+import { PendingDecisionsPanel } from './components/PendingDecisionsPanel';
 import { FailurePredictionView } from './components/FailurePredictionView';
 import { FinalReportModal } from './components/FinalReportModal';
 import { SupervisionView, TopInterventions } from './components/SupervisionView';
@@ -501,6 +502,8 @@ export default function App() {
                 </div>
               </div>
             </div>
+
+            <PendingDecisionsPanel refreshKey={supervisionKey} onOpen={(tab) => setActiveTab(tab)} />
 
             <DashboardPanel
               refreshKey={`${pipeline.agent1.source_name}|${pipeline.agent1.training.trained_at}|${pipeline.agent3.evaluated_at}|${excelImportCount}`}

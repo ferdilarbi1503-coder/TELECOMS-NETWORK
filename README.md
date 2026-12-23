@@ -158,7 +158,7 @@ Ces équipements restent listés, avec le motif, mais leurs mesures, alarmes et 
 
 ### Collecte SNMP en temps réel
 
-Le serveur interroge les équipements en SNMP v1, v2c ou v3 à intervalle régulier, et reçoit leurs traps. Le panneau « Collecte SNMP en temps réel » de l'onglet Agent 1 démarre et arrête la collecte, et affiche l'état de chaque équipement. Démarrer la collecte remplace les données affichées. Importer un autre jeu de données l'arrête.
+Le serveur interroge les équipements en SNMP v1, v2c ou v3 à intervalle régulier, et reçoit leurs traps. Le panneau « Collecte SNMP en temps réel » de l'onglet « Équipements & mesures » démarre et arrête la collecte, et affiche l'état de chaque équipement. Démarrer la collecte remplace les données affichées. Importer un autre jeu de données l'arrête.
 
 **Configuration.** Copiez [config/snmp.example.json](config/snmp.example.json) en `config/snmp.json`. Ce fichier contient les communautés et les clés SNMPv3 : il n'est pas versionné, et l'API ne l'expose jamais. Les équipements à interroger viennent uniquement de ce fichier, jamais d'une requête HTTP.
 
@@ -272,6 +272,7 @@ Le modèle ne voit que les alarmes, ni les mesures radio ni les KPI. Une panne q
 ### Tableau de bord et rapport de maintenance
 
 **Tableau de bord.** Le premier onglet montre :
+- en tête, le bloc **« À décider »** : les incidents de sécurité, les propositions QoS et les propositions de veille qui attendent la décision de l'équipe, les plus urgents d'abord (gravité de l'incident ; rétablissement de la qualité avant le brouillage, la capacité puis la puissance ; plus grande économie d'énergie). Chaque carte ouvre son onglet. Le bloc indique aussi si la collecte SNMP et la réception syslog sont actives ; il se met à jour toutes les 30 s pendant la collecte ;
 - les alarmes actives, dont les critiques et majeures, et celles à impact service ;
 - les équipements à risque de panne élevé à 6 h ;
 - les équipements détectés, par technologie radio, avec ceux hors périmètre ;
@@ -430,6 +431,7 @@ Une décision est liée à l'identifiant de la proposition, qui dépend de l'éq
 | GET | `/api/security` | Sécurité : événements, incidents et réponses graduées proposées |
 | POST | `/api/security/upload` | Injection d'un journal de sécurité (`fileName`, `content`, `mode` : `replace` ou `append`) |
 | POST | `/api/security/decision` | Décision de l'équipe sur la réponse à un incident (mêmes champs que `/api/qos/decision`) |
+| GET | `/api/overview` | Bloc « À décider » du tableau de bord : incidents et propositions en attente de décision, état de la collecte SNMP et syslog |
 | GET | `/api/decisions` | Fichier des décisions, nombre de décisions en cours et historique, du plus récent au plus ancien (`limit`, défaut 200) |
 | GET | `/api/agents/presets` | Préréglages des 6 technologies radio |
 | GET | `/api/snmp/status` | État de la collecte SNMP (équipements, dernières valeurs, traps), sans aucun secret |

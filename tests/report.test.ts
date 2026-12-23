@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
-import type { Agent3Result, AlarmEvent, AlarmSeverity, QosDecision } from '../shared/types.js';
+import type { Agent3Result, AlarmEvent, AlarmSeverity, QosDecision, SnmpStatusResponse, SyslogStatusResponse } from '../shared/types.js';
+import { buildOverview } from '../server/reports/overview.js';
 import { runFailurePrediction } from '../server/agents/failurePredictionAgent.js';
 import { alarmTimeline, buildDashboard, buildMaintenanceWorkbook, type ReportState } from '../server/reports/maintenanceReport.js';
 import { DEFAULT_ANOMALY_THRESHOLDS, runAnomalyDetectionAgent } from '../server/agents/anomalyDetectionAgent.js';
@@ -180,6 +181,33 @@ test('full report: QoS, energy and security sheets with the team decisions', () 
   assert.match(String(line('  Journal de sécurité')?.[1]), /démonstration, généré/);
   assert.ok(summary.some((row) => row[0] === '  Décisions de l’équipe' && row[1] === '0 validée(s) / 1 rejetée(s)'), 'energy');
   assert.ok(summary.some((row) => row[0] === '  Décisions de l’équipe' && row[1] === '1 validée(s) / 0 rejetée(s)'), 'security');
+
+  // Dashboard summary: decided items leave the pending lists
+  const snmp = { configured: false, running: false, targets: [], traps: { received: 0 }, last_analysis_at: null } as unknown as SnmpStatusResponse;
+  const syslog = { configured: true, running: true, received: 12, refused: 1, security_events: 3 } as unknown as SyslogStatusResponse;
+  const o = buildOverview({ sourceName: 'test', ...r, snmp, syslog });
+  assert.equal(o.security.incidents, r.security.incidents.length);
+  assert.equal(o.security.pending, r.security.incidents.length - 1);
+  assert.ok(!o.security.top.some((i) => i.id === incident.id), 'the validated incident is no longer pending');
+  assert.equal(o.security.top.length, Math.min(4, o.security.pending));
+  const sevOrder = ['critique', 'élevée', 'moyenne', 'faible'];
+  assert.deepEqual(
+    o.security.top.map((i) => sevOrder.indexOf(i.severity ?? '')),
+    [...o.security.top.map((i) => sevOrder.indexOf(i.severity ?? ''))].sort((a, b) => a - b),
+    'most severe first'
+  );
+  assert.equal(o.security.log_synthetic, true);
+  assert.equal(o.energy.pending, o.energy.proposals - 1);
+  assert.ok(!o.energy.top.some((a) => a.id === sleep.id));
+  const pendingSaving = r.energy.nodes.flatMap((n) => (n.action && !n.action.decision ? [n.action.saving_w] : [])).reduce((a, b) => a + b, 0);
+  assert.equal(o.energy.pending_saving_w, Math.round(pendingSaving));
+  assert.equal(o.qos.pending, r.qos.counts.recommendations);
+  assert.ok(o.qos.top.length > 0 && o.qos.top.length <= 4);
+  const goals = o.qos.top.map((q) => q.detail.split(' · ')[0]);
+  const goalOrder = ['Rétablir la qualité', 'Réduire le brouillage', 'Augmenter la capacité', 'Réduire la puissance émise'];
+  assert.deepEqual(goals.map((g) => goalOrder.indexOf(g)), [...goals.map((g) => goalOrder.indexOf(g))].sort((a, b) => a - b));
+  assert.deepEqual(o.live.syslog, { configured: true, running: true, received: 12, refused: 1, security_events: 3 });
+  assert.equal(o.live.snmp.running, false);
 
   // Without these results (dashboard), the workbook keeps its 5 sheets
   assert.equal(XLSX.read(buildMaintenanceWorkbook(state([])), { type: 'buffer' }).SheetNames.length, 5);
