@@ -89,7 +89,7 @@ function linearFit(points: { t: number; v: number }[]): { slopePerH: number; res
 }
 
 /** Great-circle distance in km. */
-function haversineKm(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
+export function haversineKm(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
   const r = Math.PI / 180;
   const dLat = (b.lat - a.lat) * r;
   const dLon = (b.lon - a.lon) * r;
@@ -98,7 +98,7 @@ function haversineKm(a: { lat: number; lon: number }, b: { lat: number; lon: num
 }
 
 /** Position of an equipment: the site, or the middle of a link when both ends are known. */
-function positionOf(e: EquipmentLogEntry): { lat: number; lon: number } | null {
+export function positionOf(e: EquipmentLogEntry): { lat: number; lon: number } | null {
   if (e.site_lat === undefined || e.site_lon === undefined) return null;
   if (e.peer_lat !== undefined && e.peer_lon !== undefined) {
     return { lat: (e.site_lat + e.peer_lat) / 2, lon: (e.site_lon + e.peer_lon) / 2 };

@@ -6,6 +6,7 @@ import {
   Radar,
   RadioTower,
   RefreshCw,
+  SlidersHorizontal,
   ScrollText,
   ShieldAlert,
   TrendingUp,
@@ -30,6 +31,7 @@ import { DashboardPanel } from './components/DashboardPanel';
 import { FailurePredictionView } from './components/FailurePredictionView';
 import { FinalReportModal } from './components/FinalReportModal';
 import { SupervisionView, TopInterventions } from './components/SupervisionView';
+import { QosView } from './components/QosView';
 import { EquipmentLogsModal } from './components/EquipmentLogsModal';
 import { stripBom, validateCsvClient } from './utils/csvValidation';
 import {
@@ -39,11 +41,12 @@ import {
   postExcelUpload,
 } from './utils/excelUpload';
 
-type TabId = 'overview' | 'supervision' | 'agent1' | 'agent2' | 'agent3' | 'prediction';
+type TabId = 'overview' | 'supervision' | 'qos' | 'agent1' | 'agent2' | 'agent3' | 'prediction';
 
 const NAV_ITEMS: { id: TabId; label: string; icon: LucideIcon }[] = [
   { id: 'overview', label: 'Tableau de bord', icon: LayoutDashboard },
   { id: 'supervision', label: 'Superviseur', icon: Radar },
+  { id: 'qos', label: 'Optimisation QoS', icon: SlidersHorizontal },
   { id: 'agent1', label: 'Équipements & mesures', icon: RadioTower },
   { id: 'agent2', label: 'Bilan de liaison', icon: Antenna },
   { id: 'agent3', label: 'Anomalies & alertes', icon: ShieldAlert },
@@ -506,6 +509,8 @@ export default function App() {
         )}
 
         {pipeline && activeTab === 'supervision' && <SupervisionView refreshKey={supervisionKey} />}
+
+        {pipeline && activeTab === 'qos' && <QosView refreshKey={supervisionKey} />}
 
         {pipeline && activeTab === 'agent1' && (
           <Agent1LogsView

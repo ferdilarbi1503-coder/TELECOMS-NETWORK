@@ -20,6 +20,8 @@ import type {
   ExcelUploadResponse,
   FailurePredictionResponse,
   SupervisionResponse,
+  QosDecision,
+  QosResponse,
   FullPipelineResult,
   HealthResponse,
   SnmpStatusResponse,
@@ -52,6 +54,7 @@ import {
 import { generateGeminiBrief, isGeminiConfigured } from './server/agents/geminiAgent.js';
 import { runFailurePrediction } from './server/agents/failurePredictionAgent.js';
 import { runSupervisor } from './server/agents/supervisorAgent.js';
+import { runQosOptimizer } from './server/agents/qosOptimizer.js';
 import { buildDashboard, buildMaintenanceWorkbook, type ReportState } from './server/reports/maintenanceReport.js';
 import {
   ExcelImportError,
@@ -737,6 +740,44 @@ async function startServer() {
 
   app.get('/api/supervision', (req, res) => {
     res.json(supervisionFor(horizonOf(req.query.horizon_h)));
+  });
+
+  // Team decisions on QoS proposals, kept in memory: nothing is applied to the equipment
+  const qosDecisions = new Map<string, QosDecision>();
+
+  const qosFor = (horizon: number): QosResponse =>
+    runQosOptimizer({
+      sourceName: agent1State.source_name,
+      entries: rawLogEntries,
+      supervision: supervisionFor(horizon),
+      thresholds: agent3State.thresholds_used,
+      decisions: qosDecisions,
+    });
+
+  app.get('/api/qos', (req, res) => {
+    res.json(qosFor(horizonOf(req.query.horizon_h)));
+  });
+
+  app.post('/api/qos/decision', (req, res) => {
+    const id = typeof req.body?.id === 'string' ? req.body.id.trim().slice(0, 300) : '';
+    const status = req.body?.status;
+    const comment = typeof req.body?.comment === 'string' ? req.body.comment.trim().slice(0, 500) : '';
+    if (!id) {
+      res.status(400).json({ error: 'Identifiant de recommandation manquant.' });
+      return;
+    }
+    if (status === null) {
+      qosDecisions.delete(id);
+      res.json({ id, decision: null });
+      return;
+    }
+    if (status !== 'validée' && status !== 'rejetée') {
+      res.status(400).json({ error: 'Décision attendue : « validée », « rejetée » ou null pour annuler.' });
+      return;
+    }
+    const decision: QosDecision = { status, at: new Date().toISOString(), comment };
+    qosDecisions.set(id, decision);
+    res.json({ id, decision });
   });
 
   const reportState = (horizon: number): ReportState => ({

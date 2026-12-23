@@ -853,3 +853,82 @@ export interface SupervisionResponse {
   notes: string[];
   nodes: SupervisedNode[];
 }
+
+// ===========================================================================
+// QoS optimisation: modulation, transmit power, beamforming, radio resources
+// ===========================================================================
+
+export type QosLever = 'modulation' | 'puissance' | 'beamforming' | 'ressources';
+export type QosGoal = 'Rétablir la qualité' | 'Réduire le brouillage' | 'Augmenter la capacité' | 'Réduire la puissance émise';
+
+/** The team's decision on a recommendation; nothing is applied by the platform. */
+export interface QosDecision {
+  status: 'validée' | 'rejetée';
+  at: string;
+  comment: string;
+}
+
+export interface QosRecommendation {
+  /** Stable while the proposal is unchanged: node, kind and proposed value. */
+  id: string;
+  node_id: string;
+  lever: QosLever;
+  goal: QosGoal;
+  action: string;
+  current: string | null;
+  proposed: string | null;
+  expected_gain: string;
+  evidence: string[];
+  precaution: string;
+  confidence: 'élevée' | 'moyenne' | 'faible';
+  team: SupervisionTeam;
+  decision: QosDecision | null;
+}
+
+export interface QosNodeKpis {
+  modulation: ModulationOrder | null;
+  /** Low SNR of the recent window (10th percentile), used for modulation choices. */
+  snr_low_db: number | null;
+  rx_dbm: number | null;
+  /** Recent received level minus the sensitivity of the modulation in use. */
+  rx_margin_db: number | null;
+  tx_dbm: number | null;
+  load_pct: number | null;
+  ber: number | null;
+  latency_ms: number | null;
+}
+
+export interface QosNode {
+  node_id: string;
+  system: RadioSystem | null;
+  tech_label: string | null;
+  kpis: QosNodeKpis;
+  /** Highest modulation the recent radio conditions support, and what that rests on. */
+  supported_modulation: ModulationOrder | null;
+  modulation_basis: 'SNR mesuré' | 'niveau reçu et sensibilité du profil' | null;
+  /** QoS problems seen on the latest measurements. */
+  issues: string[];
+  recommendations: QosRecommendation[];
+  /** Levers that cannot be assessed, with the reason. */
+  not_assessable: string[];
+}
+
+export interface QosResponse {
+  generated_at: string;
+  source_name: string;
+  target_ber: number;
+  upshift_margin_db: number;
+  /** SNR each modulation needs for the target BER (AWGN, uncoded). */
+  modulation_thresholds: { modulation: ModulationOrder; snr_db: number }[];
+  counts: {
+    nodes: number;
+    with_recommendations: number;
+    recommendations: number;
+    by_lever: Record<QosLever, number>;
+    validated: number;
+    rejected: number;
+    skipped_failed: number;
+  };
+  notes: string[];
+  nodes: QosNode[];
+}

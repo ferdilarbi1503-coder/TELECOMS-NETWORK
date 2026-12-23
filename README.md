@@ -7,7 +7,7 @@ Plateforme web de supervision et de maintenance préventive des **systèmes radi
 
 Elle lit les mesures et les alarmes des équipements (import Excel ou CSV, collecte SNMP). Elle les compare à un bilan de liaison théorique et classe chaque équipement en **normal**, **risque** ou **critique**, avec des actions préventives. Elle estime aussi le risque de panne à quelques heures.
 
-Le **superviseur radio** réunit ces analyses pour l'équipe Télécom. Il détecte les dégradations avant la panne, les cellules et liaisons qui vont saturer et le brouillage entre sites voisins. Il donne les causes probables avec leurs preuves, propose des actions correctives et classe les interventions par priorité (voir « Superviseur radio »).
+Le **superviseur radio** réunit ces analyses pour l'équipe Télécom. Il détecte les dégradations avant la panne, les cellules et liaisons qui vont saturer et le brouillage entre sites voisins. Il donne les causes probables avec leurs preuves, propose des actions correctives et classe les interventions par priorité (voir « Superviseur radio »). L'**optimisation de la QoS** propose ensuite des réglages de modulation, de puissance, de beamforming et de ressources radio, que l'équipe valide ou rejette (voir « Optimisation de la QoS »).
 
 Les équipements hors de ce périmètre sont reconnus et listés comme « hors périmètre », mais exclus des analyses : cœur de réseau (MME, SMF, AMF…), transport optique (fibre, DWDM, SDH) et routeurs IP.
 
@@ -278,6 +278,24 @@ L'onglet « Superviseur » ([server/agents/supervisorAgent.ts](server/agents/sup
 - Le brouillage n'est pas évaluable sans SNR mesuré. C'est le cas des liaisons OpenRainER, qui ne mesurent que le niveau reçu.
 - Le jeu intégré place ses sites à des positions fictives et contient deux cellules 5G voisines qui se brouillent, pour montrer la détection entre sites.
 
+### Optimisation de la QoS
+
+L'onglet « Optimisation QoS » ([server/agents/qosOptimizer.ts](server/agents/qosOptimizer.ts)) propose des réglages pour chaque équipement radio, à partir des mesures et du diagnostic du superviseur. Chaque proposition donne les mesures qui la justifient, le gain attendu, une précaution et l'équipe concernée. L'équipe la **valide** ou la **rejette**. La plateforme n'envoie rien aux équipements : une proposition validée s'applique sur le gestionnaire du constructeur.
+
+| Levier | Propositions |
+|---|---|
+| Modulation | **FH et mmWave :** monter en modulation quand le SNR bas récent (10ᵉ centile sur 2 h) dépasse le seuil de la modulation supérieure de 3 dB ; descendre quand il ne tient plus la modulation en place. **Cellules 4G/5G :** activer une modulation plus élevée. Une cellule dont le SNR est trop bas est signalée comme problème, car sa modulation suit l'adaptation de lien. **Sans SNR mesuré** (FH) : le niveau reçu est comparé aux sensibilités du profil ; si les évanouissements passent sous le seuil de la modulation nominale mais restent au-dessus de QPSK, vérifier que l'ACM est actif. |
+| Puissance | Activer l'ATPC quand la marge par temps clair dépasse 16 dB (10 dB gardés). Augmenter la marge du bond quand un évanouissement passe sous le seuil QPSK. Rétablir une puissance émise en baisse. Sur une cellule brouillée, baisser la puissance par pas de 1 dB tant que la marge de couverture reste d'au moins 6 dB. |
+| Beamforming | Cellules 5G : restreindre les faisceaux orientés vers la cellule voisine brouillée ; activer le MU-MIMO en cas de congestion. Liaisons mmWave désalignées : relancer l'alignement automatique du faisceau. Antenne active supposée, confiance faible à moyenne. |
+| Ressources radio | Cellule congestionnée : délester vers les cellules voisines mesurées, chargées à moins de 60 % et sans dégradation ni brouillage. S'il n'y en a pas, ajouter une porteuse. Liaison FH congestionnée : élargir ou agréger un canal. Brouillage entre sites : réattribuer le canal. |
+
+**Seuils de modulation.** Une modulation est gardée tant que son BER reste sous le seuil de risque de l'onglet Anomalies (10⁻⁵ par défaut). Les seuils de SNR sont calculés avec le modèle AWGN sans codage de l'application. Ils sont donc prudents : avec le codage, les seuils des constructeurs sont plus bas, et la fiche du constructeur fait foi.
+
+**Limites.**
+- Les équipements en panne sont exclus : il faut d'abord rétablir le service (voir Superviseur).
+- Sans SNR ni débit mesurés, les leviers correspondants sont marqués « non évalués ». C'est le cas des liaisons OpenRainER : seules les propositions fondées sur le niveau reçu y apparaissent.
+- Les décisions de l'équipe sont gardées en mémoire et perdues au redémarrage du serveur.
+
 ## Limites connues
 
 - **Jeu synthétique intégré** : `useSample` charge des journaux générés par programme (`server/agents/sampleLogs.ts`), pas des mesures réelles.
@@ -299,6 +317,8 @@ L'onglet « Superviseur » ([server/agents/supervisorAgent.ts](server/agents/sup
 | GET | `/api/report/maintenance.xlsx` | Rapport de maintenance préventive en Excel (`horizon_h`, défaut 6) |
 | GET | `/api/prediction` | Risque de panne par équipement, évaluation et poids du modèle (`horizon_h`, 1 à 72, défaut 6) |
 | GET | `/api/supervision` | Superviseur radio : dégradations, congestion, brouillage, causes probables, actions proposées et priorités (`horizon_h` du risque de panne, défaut 6) |
+| GET | `/api/qos` | Optimisation de la QoS : propositions de modulation, puissance, beamforming et ressources radio, avec leur décision |
+| POST | `/api/qos/decision` | Décision de l'équipe sur une proposition (`id`, `status` : `validée`, `rejetée` ou `null` pour annuler, `comment`) |
 | GET | `/api/agents/presets` | Préréglages des 6 technologies radio |
 | GET | `/api/snmp/status` | État de la collecte SNMP (équipements, dernières valeurs, traps), sans aucun secret |
 | POST | `/api/snmp/start` | Démarre la collecte SNMP selon `config/snmp.json` |

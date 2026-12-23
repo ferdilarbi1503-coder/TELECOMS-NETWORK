@@ -169,7 +169,7 @@ function qFunc(x: number): number {
 }
 
 /** Theoretical M-QAM Bit Error Rate in AWGN channel. */
-function computeMQamBer(ebN0Db: number, M: ModulationOrder): number {
+export function computeMQamBer(ebN0Db: number, M: ModulationOrder): number {
   const k = Math.log2(M);
   const ebN0Lin = Math.pow(10, ebN0Db / 10);
   const arg = Math.sqrt(((3 * k) / (M - 1)) * ebN0Lin);
