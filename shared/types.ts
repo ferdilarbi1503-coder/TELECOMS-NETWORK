@@ -1005,7 +1005,7 @@ export interface SecurityEvent {
   /** A configuration change that touches radio parameters (power, frequency, tilt…). */
   radio_parameter: boolean;
   message: string;
-  origin: 'journal' | 'alarme' | 'trap SNMP';
+  origin: 'journal' | 'alarme' | 'trap SNMP' | 'syslog';
 }
 
 export type SecurityCategory =
@@ -1064,7 +1064,48 @@ export interface SecurityReport {
   incidents: SecurityIncident[];
   /** Most recent events first (at most 300). */
   events: SecurityEvent[];
+  /** Live syslog reception: whether it runs and how many security events it brought. */
+  syslog: { running: boolean; events: number };
   notes: string[];
+}
+
+export interface SyslogTransportStatus {
+  enabled: boolean;
+  listening: boolean;
+  port: number;
+  last_error: string | null;
+}
+
+export interface SyslogRecentMessage {
+  received_at: string;
+  node_id: string;
+  source_address: string;
+  /** Syslog severity name (emerg … debug), or null without a <PRI> header. */
+  severity: string | null;
+  message: string;
+  /** What the message became in the application. */
+  kept_as: 'sécurité' | 'alarme' | null;
+}
+
+export interface SyslogStatusResponse {
+  /** A configuration file was found and is valid. */
+  configured: boolean;
+  config_path: string;
+  config_error: string | null;
+  running: boolean;
+  started_at: string | null;
+  udp: SyslogTransportStatus;
+  tcp: SyslogTransportStatus & { connections: number };
+  sources: number;
+  alarm_max_severity: number;
+  received: number;
+  /** Messages from addresses not listed in the configuration. */
+  refused: number;
+  last_refused_address: string | null;
+  security_events: number;
+  alarms: number;
+  /** Most recent first. */
+  recent: SyslogRecentMessage[];
 }
 
 export interface SecurityUploadResponse {

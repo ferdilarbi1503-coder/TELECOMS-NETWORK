@@ -21,6 +21,7 @@ import { SPREADSHEET_ACCEPT, buildExcelInjectionFeedback, isExcelFile } from '..
 import { ScientificLineChart } from './Charts';
 import { DetectionPanel } from './DetectionPanel';
 import { SnmpPanel } from './SnmpPanel';
+import { SyslogPanel } from './SyslogPanel';
 
 const noop = () => {};
 
@@ -160,6 +161,7 @@ export function Agent1LogsView({
   const [isDraggingCsv, setIsDraggingCsv] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<InjectionFeedback | null>(null);
   const [snmpActivity, setSnmpActivity] = useState('');
+  const [syslogActivity, setSyslogActivity] = useState('');
   const [riskByNode, setRiskByNode] = useState<Map<string, FailureRiskNode>>(new Map());
 
   // Failure risk learnt from the alarm history, reloaded with each new dataset
@@ -525,8 +527,10 @@ export function Agent1LogsView({
 
       <SnmpPanel onAnalysis={onSnmpAnalysis ?? noop} onActivity={setSnmpActivity} />
 
+      <SyslogPanel onActivity={setSyslogActivity} />
+
       <DetectionPanel
-        refreshKey={`${agent1.source_name}|${agent1.training.trained_at}|${importCount}|${snmpActivity}`}
+        refreshKey={`${agent1.source_name}|${agent1.training.trained_at}|${importCount}|${snmpActivity}|${syslogActivity}`}
       />
 
       {/* Upload + Controls Split */}
@@ -644,7 +648,7 @@ export function Agent1LogsView({
               Injecter depuis alarmes &amp; logs
             </button>
             <p className="text-[11px] text-slate-500 leading-relaxed">
-              Aucun connecteur temps réel NMS/SNMP/Syslog n’est configuré (<span className="font-mono">EQUIPMENT_LOGS_API_URL</span> absente). Sans flux collé, le serveur réutilise l’archive locale de logs équipements disponible.
+              Aucune API de NMS distante n’est configurée (<span className="font-mono">EQUIPMENT_LOGS_API_URL</span> absente) ; la collecte SNMP et la réception syslog en direct se règlent dans les panneaux ci-dessus. Sans flux collé, le serveur réutilise l’archive locale de logs équipements disponible.
             </p>
           </div>
 

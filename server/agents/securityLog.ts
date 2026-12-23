@@ -40,7 +40,13 @@ function userOf(text: string): string | null {
   return m ? m[1] : null;
 }
 
-function makeEvent(timestamp: string, host: string, message: string, origin: SecurityEvent['origin']): SecurityEvent | null {
+/** Security event of one log message, or null when the message is not security-related. */
+export function securityEventFromMessage(
+  timestamp: string,
+  host: string,
+  message: string,
+  origin: SecurityEvent['origin']
+): SecurityEvent | null {
   const kind = classifySecurityText(message);
   if (!kind) return null;
   return {
@@ -96,7 +102,7 @@ export function parseSecurityLog(content: string, now: Date = new Date()): Secur
         unreadable++;
         continue;
       }
-      const e = makeEvent(ts, v[hCol], v.slice(mCol).join(sep), 'journal');
+      const e = securityEventFromMessage(ts, v[hCol], v.slice(mCol).join(sep), 'journal');
       if (e) events.push(e);
       else skipped++;
     }
@@ -132,7 +138,7 @@ export function parseSecurityLog(content: string, now: Date = new Date()): Secur
         unreadable++;
         continue;
       }
-      const e = makeEvent(ts, host, msg, 'journal');
+      const e = securityEventFromMessage(ts, host, msg, 'journal');
       if (e) events.push(e);
       else skipped++;
     }

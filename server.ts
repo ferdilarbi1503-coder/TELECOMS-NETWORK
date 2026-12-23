@@ -29,9 +29,14 @@ import type {
   FullPipelineResult,
   HealthResponse,
   SnmpStatusResponse,
+  SyslogRecentMessage,
+  SyslogStatusResponse,
   TheoreticalParams,
 } from './shared/types.js';
 import { loadSnmpConfig } from './server/snmp/snmpConfig.js';
+import { loadSyslogConfig } from './server/syslog/syslogConfig.js';
+import { SyslogReceiver, type ReceivedSyslog } from './server/syslog/syslogReceiver.js';
+import { SEVERITY_NAMES, syslogToEvents } from './server/syslog/syslogMessage.js';
 import { SnmpCollector, applyClear, pushAlarm, type SnmpCycleResult } from './server/snmp/snmpCollector.js';
 import { CONFIG } from './server/config.js';
 import {
@@ -379,6 +384,101 @@ function snmpStatus(): SnmpStatusResponse {
 }
 
 // ---------------------------------------------------------------------------
+// Syslog reception (real time)
+// ---------------------------------------------------------------------------
+
+// Lists the equipment addresses: kept out of git (see config/syslog.example.json)
+const SYSLOG_CONFIG_PATH = process.env.SYSLOG_CONFIG?.trim()
+  ? path.resolve(process.env.SYSLOG_CONFIG.trim())
+  : path.join(PROJECT_ROOT, 'config', 'syslog.json');
+const SYSLOG_RECENT = 50;
+
+let syslogReceiver: SyslogReceiver | null = null;
+// Security events received live; they are real, so they stay when another dataset is loaded
+let syslogSecurityEvents: SecurityEvent[] = [];
+let syslogRecent: SyslogRecentMessage[] = [];
+let syslogAlarmCount = 0;
+let syslogSeq = 0;
+
+function onSyslogMessage(m: ReceivedSyslog): void {
+  const receiver = syslogReceiver;
+  if (!receiver) return;
+  const { security, alarm } = syslogToEvents(m, m.node_id, m.source_address, receiver.config.alarm_max_severity, ++syslogSeq);
+  if (security) {
+    syslogSecurityEvents.push(security);
+    if (syslogSecurityEvents.length > receiver.config.max_events) {
+      syslogSecurityEvents = syslogSecurityEvents.slice(-receiver.config.max_events);
+    }
+  }
+  // Alarms join the current alarm list, like SNMP traps
+  if (alarm) {
+    pushAlarm(currentAlarms, alarm);
+    syslogAlarmCount++;
+  }
+  syslogRecent.unshift({
+    received_at: new Date().toISOString(),
+    node_id: m.node_id,
+    source_address: m.source_address,
+    severity: m.severity === null ? null : SEVERITY_NAMES[m.severity],
+    message: m.message.slice(0, 300),
+    kept_as: security ? 'sécurité' : alarm ? 'alarme' : null,
+  });
+  if (syslogRecent.length > SYSLOG_RECENT) syslogRecent.length = SYSLOG_RECENT;
+}
+
+function stopSyslog(): void {
+  syslogReceiver?.stop();
+}
+
+async function startSyslog(): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { config, error } = loadSyslogConfig(SYSLOG_CONFIG_PATH);
+  if (!config) {
+    return {
+      ok: false,
+      error:
+        error ??
+        `Aucune configuration syslog : créez ${SYSLOG_CONFIG_PATH} à partir de config/syslog.example.json (port d’écoute, adresses des équipements autorisés).`,
+    };
+  }
+  stopSyslog();
+  syslogRecent = [];
+  syslogAlarmCount = 0;
+  syslogReceiver = new SyslogReceiver(config, { onMessage: onSyslogMessage });
+  await syslogReceiver.start();
+  const st = syslogReceiver.status();
+  if (!st.udp.listening && !st.tcp.listening) {
+    const err = [st.udp.last_error, st.tcp.last_error].filter(Boolean).join(' ');
+    stopSyslog();
+    return { ok: false, error: err || 'Réception syslog impossible.' };
+  }
+  return { ok: true };
+}
+
+function syslogStatus(): SyslogStatusResponse {
+  const r = syslogReceiver;
+  const { config, error } = r ? { config: r.config, error: null } : loadSyslogConfig(SYSLOG_CONFIG_PATH);
+  const st = r?.status();
+  const idle = (enabled: boolean, port: number) => ({ enabled, listening: false, port, last_error: null });
+  return {
+    configured: config !== null,
+    config_path: SYSLOG_CONFIG_PATH,
+    config_error: error,
+    running: Boolean(r?.running),
+    started_at: r?.startedAt ?? null,
+    udp: st?.udp ?? idle(config?.udp.enabled ?? true, config?.udp.port ?? 5514),
+    tcp: st?.tcp ?? { ...idle(config?.tcp.enabled ?? false, config?.tcp.port ?? 5514), connections: 0 },
+    sources: config?.sources.length ?? 0,
+    alarm_max_severity: config?.alarm_max_severity ?? 3,
+    received: r?.received ?? 0,
+    refused: r?.refused ?? 0,
+    last_refused_address: r?.lastRefusedAddress ?? null,
+    security_events: syslogSecurityEvents.length,
+    alarms: syslogAlarmCount,
+    recent: syslogRecent,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Express App
 // ---------------------------------------------------------------------------
 
@@ -665,6 +765,25 @@ async function startServer() {
     res.json(snmpStatus());
   });
 
+  // Port and allowed addresses come only from the configuration file, never from the request
+  app.get('/api/syslog/status', (_req, res) => {
+    res.json(syslogStatus());
+  });
+
+  app.post('/api/syslog/start', async (_req, res) => {
+    const r = await startSyslog();
+    if (!r.ok) {
+      res.status(400).json({ error: r.error, status: syslogStatus() });
+      return;
+    }
+    res.json(syslogStatus());
+  });
+
+  app.post('/api/syslog/stop', (_req, res) => {
+    stopSyslog();
+    res.json(syslogStatus());
+  });
+
   app.get('/api/kpis', (req, res) => {
     const node = typeof req.query.node_id === 'string' ? req.query.node_id.trim().toUpperCase() : '';
     const name = typeof req.query.name === 'string' ? req.query.name.trim() : '';
@@ -795,9 +914,10 @@ async function startServer() {
   const securityReport = (horizon: number): SecurityReport =>
     runSecurityAnalysis({
       sourceName: agent1State.source_name,
-      events: [...securityEvents, ...securityEventsFromAlarms(radioAlarms())],
+      events: [...securityEvents, ...syslogSecurityEvents, ...securityEventsFromAlarms(radioAlarms())],
       logSource: securityLogSource,
       logSynthetic: securityLogSynthetic,
+      syslogRunning: Boolean(syslogReceiver?.running),
       entries: rawLogEntries,
       supervision: supervisionFor(horizon),
       decisions: qosDecisions,
@@ -1356,6 +1476,11 @@ async function startServer() {
     if (process.env.SNMP_AUTOSTART === '1') {
       const r = startSnmp();
       console.log(r.ok ? `Collecte SNMP démarrée (${SNMP_CONFIG_PATH}).` : `Collecte SNMP non démarrée : ${r.error}`);
+    }
+    if (process.env.SYSLOG_AUTOSTART === '1') {
+      void startSyslog().then((r) =>
+        console.log(r.ok ? `Réception syslog démarrée (${SYSLOG_CONFIG_PATH}).` : `Réception syslog non démarrée : ${r.error}`)
+      );
     }
   });
 }

@@ -11,6 +11,8 @@ dist-server/
 !.env.example
 # Configuration SNMP réelle (communautés, clés SNMPv3) : seul l'exemple est versionné
 config/snmp.json
+# Configuration syslog réelle (adresses des équipements) : seul l'exemple est versionné
+config/syslog.json
 
 # Journaux
 *.log

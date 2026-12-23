@@ -60,6 +60,14 @@ export function SecurityView({ refreshKey }: { refreshKey: string }) {
     return () => controller.abort();
   }, [refreshKey, reload]);
 
+  // While syslog arrives live, new events can open incidents: refresh every 15 s
+  const live = result?.syslog.running ?? false;
+  useEffect(() => {
+    if (!live) return;
+    const id = setInterval(() => setReload((n) => n + 1), 15000);
+    return () => clearInterval(id);
+  }, [live]);
+
   const upload = async (file: File) => {
     setNotice(null);
     try {
@@ -146,8 +154,15 @@ export function SecurityView({ refreshKey }: { refreshKey: string }) {
                     <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">démonstration, généré</span>
                   )}
                 </>
+              ) : result.syslog.running || result.syslog.events > 0 ? (
+                <span className="text-slate-500">aucun importé</span>
               ) : (
                 <span className="text-slate-500">aucun importé (alarmes, traps SNMP et mesures radio seulement)</span>
+              )}
+              {(result.syslog.running || result.syslog.events > 0) && (
+                <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800">
+                  syslog en direct{result.syslog.running ? '' : ' (arrêté)'} : {result.syslog.events} événement(s)
+                </span>
               )}
               <span className="text-slate-500"> · {result.counts.events} événement(s)</span>
             </div>

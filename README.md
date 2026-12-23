@@ -41,6 +41,8 @@ Copier `.env.example` en `.env`. Toutes les variables sont facultatives :
 | `EQUIPMENT_LOGS_API_URL` | URL http(s) d'une API qui renvoie des journaux (JSON, CSV ou Syslog). Sans elle, le visualiseur réutilise les journaux déjà chargés. |
 | `SNMP_CONFIG` | Chemin du fichier de configuration SNMP (par défaut `config/snmp.json`). |
 | `SNMP_AUTOSTART` | `1` pour démarrer la collecte SNMP au lancement du serveur. |
+| `SYSLOG_CONFIG` | Chemin du fichier de configuration syslog (par défaut `config/syslog.json`). |
+| `SYSLOG_AUTOSTART` | `1` pour démarrer la réception syslog au lancement du serveur. |
 
 Le port est fixé à 3000 dans [server/config.ts](server/config.ts).
 
@@ -184,6 +186,39 @@ Mesures possibles : `rx_power_dbm`, `tx_power_dbm`, `snr_db`, `ber`, `temperatur
 - `coldStart` devient une alarme majeure (redémarrage), `warmStart` et `authenticationFailure` des avertissements ;
 - les traps constructeur sont enregistrés avec leur OID et le constructeur, déduit du numéro d'entreprise IANA. Leur sévérité reste « avertissement », car elle n'est pas déterminable sans la MIB du constructeur.
 
+### Réception syslog en temps réel
+
+Le serveur peut recevoir le syslog que les équipements lui envoient. Le panneau « Réception syslog en temps réel » de l'onglet « Équipements & mesures » démarre et arrête la réception, compte les messages et affiche les derniers reçus. La réception ne modifie pas les mesures affichées, et elle continue quand un autre jeu de données est chargé.
+
+**Configuration.** Copiez [config/syslog.example.json](config/syslog.example.json) en `config/syslog.json`. Ce fichier liste les adresses de vos équipements : il n'est pas versionné. Le port et les adresses autorisées viennent uniquement de ce fichier, jamais d'une requête HTTP. Ses paramètres :
+
+| Paramètre | Rôle |
+|---|---|
+| `udp`, `tcp` | Transports et ports d'écoute. UDP (RFC 5426) est actif par défaut, TCP (RFC 6587) est désactivé. |
+| `sources` | Adresses ou réseaux IPv4 (`198.51.100.0/24`) autorisés à envoyer. Cette liste est obligatoire. |
+| `node_id` | Nom d'équipement à utiliser pour une adresse donnée. Par défaut, c'est le nom écrit dans le message, ou à défaut l'adresse. |
+| `alarm_max_severity` | Sévérité à partir de laquelle un message devient une alarme (3 = `err` par défaut). |
+
+Le port standard 514 demande des droits administrateur : l'exemple utilise donc 5514. Pour démarrer la réception au lancement du serveur, définissez `SYSLOG_AUTOSTART=1`. La variable `SYSLOG_CONFIG` change le chemin du fichier de configuration.
+
+**Formats lus** ([server/syslog/syslogMessage.ts](server/syslog/syslogMessage.ts)) :
+- RFC 5424, RFC 3164 (avec ou sans nom d'hôte), ou un en-tête `<PRI>` suivi d'une date ISO ou du texte seul ;
+- en TCP, les messages comptés en octets (`LONGUEUR message`) ou séparés par un retour à la ligne.
+
+L'heure retenue est celle de l'équipement si elle porte un fuseau horaire et ne s'écarte pas de plus de 24 h de l'heure de réception. Sinon, c'est l'heure de réception, en particulier pour la RFC 3164, qui n'a ni année ni fuseau.
+
+**Ce que deviennent les messages.**
+- **Message de sécurité** (connexion, changement de configuration, redémarrage, porte du site…) : il devient un événement de l'onglet Sécurité, avec l'origine « syslog ». Il n'est pas compté en plus comme alarme.
+- **Autre message de sévérité `err` ou plus grave** : il devient une alarme. `emerg`, `alert` et `crit` donnent une alarme critique, `err` une alarme majeure. La coupure de service n'est pas déduite d'un message syslog.
+- **Autres messages** : ils sont seulement listés dans le panneau.
+
+L'onglet Sécurité se met à jour toutes les 15 s pendant la réception.
+
+**Limites.**
+- Le syslog n'est pas authentifié. Une adresse source UDP peut être usurpée : le filtrage par adresse limite le bruit, mais ce n'est pas un contrôle d'accès. Réservez le port au réseau de gestion, par exemple avec un pare-feu.
+- Le syslog chiffré (TLS, RFC 5425) n'est pas pris en charge.
+- Les alarmes syslog s'ajoutent à la liste d'alarmes du jeu de données affiché : charger un autre jeu de données remplace cette liste.
+
 ### Prédiction de pannes
 
 L'onglet « Prédiction de pannes » estime, pour chaque équipement, la probabilité d'une **panne dans les H prochaines heures**. Une panne est définie comme au moins une alarme de sévérité majeure ou critique. L'horizon H se règle de 1 à 48 h, avec **6 h par défaut**. Un évanouissement radio (pluie, propagation) se forme et se résorbe en quelques heures : c'est l'échelle de temps où une alerte reste utile. Le modèle apprend à partir des alarmes importées (Excel, CSV) ou reçues par traps SNMP.
@@ -325,6 +360,7 @@ L'onglet « Sécurité » ([server/agents/securityAgent.ts](server/agents/securi
 
 **Sources analysées.**
 - **Journal de sécurité injecté** : bouton « Importer un journal » ou `POST /api/security/upload`. Formats lus ([server/agents/securityLog.ts](server/agents/securityLog.ts)) : syslog RFC 3164 ou RFC 5424, lignes commençant par une date ISO, ou CSV avec les colonnes horodatage, équipement et message. Un journal importé par « Journaux » est aussi lu, s'il contient des événements de sécurité.
+- **Syslog reçu en direct** des équipements (voir « Réception syslog en temps réel »).
 - **Alarmes et traps SNMP déjà reçus** : échecs d'authentification SNMP (`authenticationFailure`), redémarrages (`coldStart`, `warmStart`) et alarmes de porte ou d'intrusion.
 - **Mesures radio**, pour la signature d'un brouillage.
 
@@ -381,6 +417,9 @@ Les niveaux de réponse sont gradués : 1 surveiller, 2 vérifier, 3 contenir, 4
 | GET | `/api/snmp/status` | État de la collecte SNMP (équipements, dernières valeurs, traps), sans aucun secret |
 | POST | `/api/snmp/start` | Démarre la collecte SNMP selon `config/snmp.json` |
 | POST | `/api/snmp/stop` | Arrête la collecte SNMP et le récepteur de traps |
+| GET | `/api/syslog/status` | État de la réception syslog : ports, messages reçus et refusés, derniers messages |
+| POST | `/api/syslog/start` | Démarre la réception syslog selon `config/syslog.json` |
+| POST | `/api/syslog/stop` | Arrête la réception syslog |
 | GET | `/api/kpis` | KPI bruts importés, résumés par série (`node_id`, `name` ; les deux ensemble renvoient les valeurs) |
 | POST | `/api/agents/theoretical` | Modifie les paramètres de la simulation théorique |
 | GET/POST | `/api/agents/thresholds` | Lit ou modifie les seuils de détection |

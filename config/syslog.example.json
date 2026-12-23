@@ -1,0 +1,13 @@
+{
+  "_commentaire": "Copiez ce fichier en config/syslog.json (non versionné : il liste les adresses de vos équipements), puis remplacez les adresses de documentation 192.0.2.x et 198.51.100.x par celles de vos équipements. Seules ces adresses peuvent envoyer leur syslog.",
+  "address": "0.0.0.0",
+  "udp": { "enabled": true, "port": 5514 },
+  "tcp": { "enabled": false, "port": 5514 },
+  "alarm_max_severity": 3,
+  "max_events": 20000,
+  "sources": [
+    { "address": "192.0.2.10", "node_id": "FH-SITE-A" },
+    { "address": "192.0.2.11", "node_id": "GNB-5G-01" },
+    { "address": "198.51.100.0/24", "_commentaire": "Un réseau entier : le nom de l'équipement est alors celui écrit dans le message syslog." }
+  ]
+}

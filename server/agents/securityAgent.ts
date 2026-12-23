@@ -25,6 +25,8 @@ export interface SecurityInput {
   events: SecurityEvent[];
   logSource: string | null;
   logSynthetic: boolean;
+  /** The live syslog receiver is running (its events are in events, origin 'syslog'). */
+  syslogRunning?: boolean;
   entries: EquipmentLogEntry[];
   supervision: SupervisionResponse;
   decisions?: Map<string, QosDecision>;
@@ -443,8 +445,9 @@ export function runSecurityAnalysis(input: SecurityInput): SecurityReport {
     `Heures ouvrées : ${WORK_START_H} h–${WORK_END_H} h UTC (les journaux sans fuseau sont lus en UTC).`,
     `Brouillage : SNR en chute d’au moins ${JAM_DROP_DB} dB en quelques mesures alors que le niveau reçu reste à ±${JAM_RX_STABLE_DB} dB ; plusieurs cellules voisines touchées en même temps sur des bandes différentes signent un brouilleur large bande. Seules les cellules dont le SNR est mesuré sont analysées.`,
   ];
-  if (!input.logSource) {
-    notes.push('Aucun journal de sécurité importé : seuls les alarmes, les traps SNMP et les mesures radio sont analysés. Importez un journal (syslog ou CSV) pour détecter les connexions et les changements de configuration.');
+  const syslogEvents = events.filter((e) => e.origin === 'syslog').length;
+  if (!input.logSource && !input.syslogRunning && syslogEvents === 0) {
+    notes.push('Aucun journal de sécurité importé ni reçu en direct : seuls les alarmes, les traps SNMP et les mesures radio sont analysés. Importez un journal (syslog ou CSV), ou activez la réception syslog, pour détecter les connexions et les changements de configuration.');
   } else if (input.logSynthetic) {
     notes.push(`Journal de sécurité de démonstration (${input.logSource}) : événements générés, adresses des plages de documentation (RFC 5737).`);
   }
@@ -468,6 +471,7 @@ export function runSecurityAnalysis(input: SecurityInput): SecurityReport {
     },
     incidents,
     events: [...events].reverse().slice(0, 300),
+    syslog: { running: Boolean(input.syslogRunning), events: syslogEvents },
     notes,
   };
 }
