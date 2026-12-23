@@ -10,9 +10,7 @@ import type {
   FailurePredictionResponse,
   HealthLevel,
   Priority,
-  QosDecision,
-  QosLever,
-  QosResponse,
+  TeamDecision,
   SecurityReport,
 } from '../../shared/types.js';
 import { nodeKey, TECH_LABELS } from '../agents/equipmentDetection.js';
@@ -26,8 +24,7 @@ export interface ReportState {
   prediction: FailurePredictionResponse;
   /** Set when the alarms are not an NMS export (e.g. derived from measurements). */
   alarmSourceNote?: string | null;
-  /** Optimisation, energy and security results, with the team's decisions (report only). */
-  qos?: QosResponse;
+  /** Energy and security results, with the team's decisions (report only). */
   energy?: EnergyResponse;
   security?: SecurityReport;
   now?: Date;
@@ -160,59 +157,11 @@ function sheet(rows: Cell[][], widths: number[]): XLSX.WorkSheet {
 
 const pct = (v: number | null | undefined) => (v === null || v === undefined ? '' : Number((v * 100).toFixed(1)));
 
-const LEVER_LABELS: Record<QosLever, string> = {
-  modulation: 'Modulation',
-  puissance: 'Puissance d’émission',
-  beamforming: 'Beamforming',
-  ressources: 'Ressources radio',
-};
-
 const DECISION_HEADERS = ['Décision de l’équipe', 'Date de la décision', 'Commentaire'];
 
 /** The team's decision; nothing is applied by the platform, so no decision means pending. */
-function decisionCells(dec: QosDecision | null): Cell[] {
+function decisionCells(dec: TeamDecision | null): Cell[] {
   return dec ? [dec.status, formatUtc(dec.at), dec.comment] : ['en attente', '', ''];
-}
-
-function qosRows(q: QosResponse): Cell[][] {
-  const rows: Cell[][] = [
-    [
-      'Équipement',
-      'Technologie',
-      'Levier',
-      'Objectif',
-      'Action proposée',
-      'Valeur actuelle',
-      'Valeur proposée',
-      'Gain attendu',
-      'Confiance',
-      'Équipe',
-      'Précaution',
-      'Preuves',
-      ...DECISION_HEADERS,
-    ],
-  ];
-  for (const n of q.nodes) {
-    for (const r of n.recommendations) {
-      rows.push([
-        n.node_id,
-        n.tech_label ?? '',
-        LEVER_LABELS[r.lever],
-        r.goal,
-        r.action,
-        r.current ?? '',
-        r.proposed ?? '',
-        r.expected_gain,
-        r.confidence,
-        r.team,
-        r.precaution,
-        r.evidence.join(' ; '),
-        ...decisionCells(r.decision),
-      ]);
-    }
-  }
-  if (rows.length === 1) rows.push(['', '', '', '', 'Aucune proposition : les conditions radio mesurées ne demandent aucun réglage.']);
-  return rows;
 }
 
 function energyRows(e: EnergyResponse): Cell[][] {
@@ -304,7 +253,7 @@ function securityRows(sec: SecurityReport): Cell[][] {
   return rows;
 }
 
-/** Supervision and preventive maintenance report as an Excel workbook (5 sheets, 8 with QoS, energy and security). */
+/** Supervision and preventive maintenance report as an Excel workbook (5 sheets, 7 with energy and security). */
 export function buildMaintenanceWorkbook(s: ReportState): Buffer {
   const d = buildDashboard(s);
   const p = s.prediction;
@@ -343,14 +292,6 @@ export function buildMaintenanceWorkbook(s: ReportState): Buffer {
     ['  AUC en test', p.evaluation?.model.auc ?? 'non évalué'],
   ];
   const decided = (v: number, r: number) => `${v} validée(s) / ${r} rejetée(s)`;
-  if (s.qos) {
-    const c = s.qos.counts;
-    summary.push(
-      [],
-      ['Optimisation QoS', `${c.recommendations} proposition(s) sur ${c.with_recommendations} équipement(s)`],
-      ['  Décisions de l’équipe', decided(c.validated, c.rejected)]
-    );
-  }
   if (s.energy) {
     const c = s.energy.counts;
     summary.push(
@@ -378,7 +319,7 @@ export function buildMaintenanceWorkbook(s: ReportState): Buffer {
       ['  Décisions de l’équipe', decided(c.validated, c.rejected)]
     );
   }
-  if (s.qos || s.energy || s.security) {
+  if (s.energy || s.security) {
     summary.push([], ['Les propositions sont des recommandations : la plateforme n’applique rien aux équipements, l’équipe décide.']);
   }
   XLSX.utils.book_append_sheet(wb, sheet(summary, [58, 60]), 'Synthèse');
@@ -516,10 +457,7 @@ export function buildMaintenanceWorkbook(s: ReportState): Buffer {
   for (const n of p.notes) pred.push(['Remarque', n]);
   XLSX.utils.book_append_sheet(wb, sheet(pred, [52, 40, 14, 10, 10]), 'Prédiction de pannes');
 
-  // 6-8. Optimisation, energy and security, with the team's decisions
-  if (s.qos) {
-    XLSX.utils.book_append_sheet(wb, sheet(qosRows(s.qos), [22, 18, 18, 24, 60, 16, 16, 40, 10, 22, 50, 70, 14, 20, 40]), 'Optimisation QoS');
-  }
+  // 6-7. Energy and security, with the team's decisions
   if (s.energy) {
     XLSX.utils.book_append_sheet(
       wb,

@@ -7,7 +7,6 @@ import {
   Radar,
   RadioTower,
   RefreshCw,
-  SlidersHorizontal,
   ScrollText,
   ShieldAlert,
   ShieldCheck,
@@ -34,7 +33,6 @@ import { PendingDecisionsPanel } from './components/PendingDecisionsPanel';
 import { FailurePredictionView } from './components/FailurePredictionView';
 import { FinalReportModal } from './components/FinalReportModal';
 import { SupervisionView, TopInterventions } from './components/SupervisionView';
-import { QosView } from './components/QosView';
 import { EnergyView } from './components/EnergyView';
 import { SecurityView } from './components/SecurityView';
 import { EquipmentLogsModal } from './components/EquipmentLogsModal';
@@ -46,19 +44,42 @@ import {
   postExcelUpload,
 } from './utils/excelUpload';
 
-type TabId = 'overview' | 'supervision' | 'qos' | 'energy' | 'security' | 'agent1' | 'agent2' | 'agent3' | 'prediction';
+type TabId = 'overview' | 'supervision' | 'energy' | 'security' | 'agent1' | 'agent2' | 'agent3' | 'prediction';
 
-const NAV_ITEMS: { id: TabId; label: string; icon: LucideIcon }[] = [
+interface NavItem {
+  id: TabId;
+  label: string;
+  icon: LucideIcon;
+}
+
+/** Main tabs. A tab with views opens on the first one and shows them as sub-tabs. */
+const NAV_ITEMS: (NavItem & { views?: NavItem[] })[] = [
   { id: 'overview', label: 'Tableau de bord', icon: LayoutDashboard },
-  { id: 'supervision', label: 'Superviseur', icon: Radar },
-  { id: 'qos', label: 'Optimisation QoS', icon: SlidersHorizontal },
-  { id: 'energy', label: 'Énergie', icon: Leaf },
-  { id: 'security', label: 'Sécurité', icon: ShieldCheck },
-  { id: 'agent1', label: 'Équipements & mesures', icon: RadioTower },
-  { id: 'agent2', label: 'Bilan de liaison', icon: Antenna },
+  {
+    id: 'supervision',
+    label: 'Superviseur',
+    icon: Radar,
+    views: [
+      { id: 'supervision', label: 'Diagnostic', icon: Radar },
+      { id: 'energy', label: 'Énergie', icon: Leaf },
+      { id: 'security', label: 'Sécurité', icon: ShieldCheck },
+    ],
+  },
+  {
+    id: 'agent1',
+    label: 'Équipements & mesures',
+    icon: RadioTower,
+    views: [
+      { id: 'agent1', label: 'Mesures', icon: RadioTower },
+      { id: 'agent2', label: 'Bilan de liaison', icon: Antenna },
+    ],
+  },
   { id: 'agent3', label: 'Anomalies & alertes', icon: ShieldAlert },
   { id: 'prediction', label: 'Prédiction de pannes', icon: TrendingUp },
 ];
+
+const isInTab = (item: (typeof NAV_ITEMS)[number], tab: TabId) =>
+  item.id === tab || (item.views?.some((v) => v.id === tab) ?? false);
 
 function statusStyle(level: HealthLevel): { label: string; glyph: string; textClass: string } {
   if (level === 'critique') {
@@ -72,6 +93,7 @@ function statusStyle(level: HealthLevel): { label: string; glyph: string; textCl
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('overview');
+  const activeViews = NAV_ITEMS.find((item) => isInTab(item, activeTab))?.views;
   const [pipeline, setPipeline] = useState<FullPipelineResult | null>(null);
   const [aiBrief, setAiBrief] = useState<GeminiAgentBrief | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
@@ -350,7 +372,7 @@ export default function App() {
       }
       setAiBrief(data as GeminiAgentBrief);
     } catch (err) {
-      setAiError(err instanceof Error ? err.message : 'Erreur Gemini IA');
+      setAiError(err instanceof Error ? err.message : 'Erreur de la synthèse IA');
     } finally {
       setAiLoading(false);
     }
@@ -442,15 +464,15 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => setActiveTab(item.id)}
-              aria-current={activeTab === item.id ? 'page' : undefined}
+              aria-current={isInTab(item, activeTab) ? 'page' : undefined}
               className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer py-2 ${
-                activeTab === item.id
+                isInTab(item, activeTab)
                   ? 'text-slate-900 border-b-2 border-blue-700'
                   : 'hover:text-slate-900 border-b-2 border-transparent'
               }`}
             >
               <item.icon
-                className={`w-4 h-4 ${activeTab === item.id ? 'text-blue-700' : 'text-slate-400'}`}
+                className={`w-4 h-4 ${isInTab(item, activeTab) ? 'text-blue-700' : 'text-slate-400'}`}
                 aria-hidden
               />
               {item.label}
@@ -465,6 +487,30 @@ export default function App() {
           isModalOpen ? 'print-hide' : ''
         }`}
       >
+        {pipeline && activeViews && (
+          <nav aria-label="Vues de l’onglet" className="flex flex-wrap gap-1 text-sm font-medium">
+            {activeViews.map((view) => (
+              <button
+                key={view.id}
+                type="button"
+                onClick={() => setActiveTab(view.id)}
+                aria-current={activeTab === view.id ? 'page' : undefined}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border whitespace-nowrap transition-colors cursor-pointer ${
+                  activeTab === view.id
+                    ? 'bg-white border-blue-700 text-slate-900'
+                    : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-white'
+                }`}
+              >
+                <view.icon
+                  className={`w-4 h-4 ${activeTab === view.id ? 'text-blue-700' : 'text-slate-400'}`}
+                  aria-hidden
+                />
+                {view.label}
+              </button>
+            ))}
+          </nav>
+        )}
+
         {error && (
           <div className="bg-red-50 border border-red-200 text-red-800 rounded-md px-4 py-2.5 text-xs">
             {error}
@@ -488,7 +534,7 @@ export default function App() {
             <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-4">
               <div className="max-w-4xl">
                 <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-                  PREDICTION &amp; DETECTION D&apos;ANOMALIE DES SYSTEMES RADIO
+                  Supervision &amp; Optimisation Intelligente du Réseau Radio
                 </h1>
                 <p className="text-sm text-slate-600 mt-1">
                   Faisceaux hertziens (FH, mmWave / E-band) et réseau d’accès radio 2G, 3G, 4G et 5G.
@@ -519,7 +565,6 @@ export default function App() {
 
         {pipeline && activeTab === 'supervision' && <SupervisionView refreshKey={supervisionKey} />}
 
-        {pipeline && activeTab === 'qos' && <QosView refreshKey={supervisionKey} />}
 
         {pipeline && activeTab === 'energy' && <EnergyView refreshKey={supervisionKey} />}
 
@@ -550,6 +595,7 @@ export default function App() {
         {pipeline && activeTab === 'agent3' && (
           <Agent3AnomaliesView
             agent3={pipeline.agent3}
+            horizonMinutes={pipeline.agent1.horizon_minutes}
             aiBrief={aiBrief}
             aiError={aiError}
             aiLoading={aiLoading}

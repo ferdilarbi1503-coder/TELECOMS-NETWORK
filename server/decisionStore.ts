@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { DecisionHistoryItem, QosDecision } from '../shared/types.js';
+import type { DecisionHistoryItem, TeamDecision } from '../shared/types.js';
 
 /**
- * The team's decisions on QoS, energy and security proposals, kept in a local JSON
+ * The team's decisions on energy and security proposals, kept in a local JSON
  * file so that they survive a restart. The file also keeps the history of every
  * decision and cancellation, for traceability. It is written atomically (temporary
  * file then rename), so a crash while writing never leaves it half written.
@@ -13,7 +13,7 @@ export type DecisionHistoryEntry = DecisionHistoryItem;
 
 interface DecisionFile {
   version: 1;
-  decisions: Record<string, QosDecision>;
+  decisions: Record<string, TeamDecision>;
   history: DecisionHistoryEntry[];
 }
 
@@ -21,8 +21,8 @@ interface DecisionFile {
 export const MAX_HISTORY = 10_000;
 const MAX_DECISIONS = 50_000;
 
-function isDecision(v: unknown): v is QosDecision {
-  const d = v as QosDecision;
+function isDecision(v: unknown): v is TeamDecision {
+  const d = v as TeamDecision;
   return (
     typeof d === 'object' &&
     d !== null &&
@@ -46,8 +46,8 @@ function isHistoryEntry(v: unknown): v is DecisionHistoryEntry {
 
 export class DecisionStore {
   readonly filePath: string;
-  /** Current decision of each proposal; read by the QoS, energy and security analyses. */
-  readonly decisions = new Map<string, QosDecision>();
+  /** Current decision of each proposal; read by the energy and security analyses. */
+  readonly decisions = new Map<string, TeamDecision>();
   private history: DecisionHistoryEntry[] = [];
   /** Set when the file could not be read or written; the decisions stay in memory. */
   lastError: string | null = null;
@@ -88,9 +88,9 @@ export class DecisionStore {
   }
 
   /** Record a decision, or cancel it with status null; returns the stored decision. */
-  set(id: string, status: QosDecision['status'] | null, comment: string, now: Date = new Date()): QosDecision | null {
+  set(id: string, status: TeamDecision['status'] | null, comment: string, now: Date = new Date()): TeamDecision | null {
     const at = now.toISOString();
-    let decision: QosDecision | null = null;
+    let decision: TeamDecision | null = null;
     if (status === null) {
       if (!this.decisions.has(id)) return null;
       this.decisions.delete(id);

@@ -7,6 +7,8 @@ interface LineSeries {
 }
 
 export function ScientificLineChart({
+  minSpan = 0,
+  splitLabel = 'Prévision',
   title,
   unit,
   series,
@@ -17,6 +19,10 @@ export function ScientificLineChart({
   yMinOverride,
   yMaxOverride,
 }: {
+  /** Smallest range of the vertical axis. */
+  minSpan?: number;
+  /** Written where the forecast starts. */
+  splitLabel?: string;
   title: string;
   unit: string;
   series: LineSeries[];
@@ -40,8 +46,12 @@ export function ScientificLineChart({
     ...(band ? [...band.low, ...band.high] : []),
   ].filter((v) => Number.isFinite(v));
 
-  const rawMin = allVals.length ? Math.min(...allVals) : 0;
-  const rawMax = allVals.length ? Math.max(...allVals) : 1;
+  const dataMin = allVals.length ? Math.min(...allVals) : 0;
+  const dataMax = allVals.length ? Math.max(...allVals) : 1;
+  // Widen a nearly flat series so that noise does not look like a drop
+  const pad = Math.max(0, minSpan - (dataMax - dataMin)) / 2;
+  const rawMin = dataMin - pad;
+  const rawMax = dataMax + pad;
   const span = rawMax - rawMin || 1;
   const yMin = yMinOverride ?? rawMin - span * 0.08;
   const yMax = yMaxOverride ?? rawMax + span * 0.08;
@@ -159,7 +169,7 @@ export function ScientificLineChart({
               y={padT + 10}
               className="fill-slate-500 font-mono text-[9px]"
             >
-              Prédiction IA
+              {splitLabel}
             </text>
           </g>
         )}

@@ -146,7 +146,7 @@ export function SyslogPanel({ onActivity }: { onActivity: (key: string) => void 
           Les équipements envoient leur syslog au serveur ({status.udp.enabled ? `UDP ${status.udp.port}` : ''}
           {status.udp.enabled && status.tcp.enabled ? ', ' : ''}
           {status.tcp.enabled ? `TCP ${status.tcp.port}` : ''}) ; seules les {status.sources} adresse(s) ou réseau(x) déclarés
-          sont acceptés. Les événements de sécurité vont dans l’onglet Sécurité ; les autres messages de sévérité «{' '}
+          sont acceptés. Les événements de sécurité vont dans Superviseur → Sécurité ; les autres messages de sévérité «{' '}
           {['emerg', 'alert', 'crit', 'err', 'warning', 'notice', 'info', 'debug'][status.alarm_max_severity]} » ou plus grave
           deviennent des alarmes. Les mesures affichées ne changent pas.
         </p>

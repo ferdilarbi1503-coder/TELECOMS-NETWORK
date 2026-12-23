@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { ClipboardCheck, Leaf, ShieldCheck, SlidersHorizontal } from 'lucide-react';
+import { ClipboardCheck, Leaf, ShieldCheck } from 'lucide-react';
 import type { OverviewPendingItem, OverviewResponse } from '../../shared/types';
 
-type Target = 'security' | 'qos' | 'energy' | 'agent1';
+type Target = 'security' | 'energy' | 'agent1';
 
 const SEVERITY_STYLE: Record<NonNullable<OverviewPendingItem['severity']>, string> = {
   critique: 'bg-red-700 text-white',
@@ -92,7 +92,7 @@ function Card({
 }
 
 /**
- * What waits for the team's decision in the security, QoS and energy modules, and the
+ * What waits for the team's decision in the security and energy modules, and the
  * state of live collection, from GET /api/overview. Refreshed every 30 s while SNMP or
  * syslog collection runs, since new data can open incidents.
  */
@@ -128,7 +128,7 @@ export function PendingDecisionsPanel({ refreshKey, onOpen }: { refreshKey: stri
 
   const s = data.security;
   const sev = s.pending_by_severity;
-  const totalPending = s.pending + data.qos.pending + data.energy.pending;
+  const totalPending = s.pending + data.energy.pending;
   const { snmp, syslog } = data.live;
 
   return (
@@ -159,7 +159,7 @@ export function PendingDecisionsPanel({ refreshKey, onOpen }: { refreshKey: stri
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
         <Card
           icon={<ShieldCheck className="w-4 h-4 text-blue-700" />}
           title="Sécurité"
@@ -185,16 +185,6 @@ export function PendingDecisionsPanel({ refreshKey, onOpen }: { refreshKey: stri
           items={s.top}
           empty={s.incidents === 0 ? 'Aucun incident de sécurité détecté.' : 'Toutes les réponses ont été décidées.'}
           onOpen={() => onOpen('security')}
-        />
-        <Card
-          icon={<SlidersHorizontal className="w-4 h-4 text-blue-700" />}
-          title="Optimisation QoS"
-          pending={data.qos.pending}
-          total={data.qos.proposals}
-          noun="proposition(s)"
-          items={data.qos.top}
-          empty={data.qos.proposals === 0 ? 'Aucun réglage proposé.' : 'Toutes les propositions ont été décidées.'}
-          onOpen={() => onOpen('qos')}
         />
         <Card
           icon={<Leaf className="w-4 h-4 text-blue-700" />}

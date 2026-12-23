@@ -125,9 +125,9 @@ export function runAnomalyDetectionAgent(
         `Paramètre(s) de liaison inféré(s) depuis le preset théorique : ${theo.inferred_parameters.join(', ')}.`
       );
     }
-    if (!agent1.training.trained) {
+    if (node.rx_forecast_basis === 'tendance') {
       uncertaintyReasons.push(
-        'Les valeurs prédites reposent sur une projection locale (modèle AR non entraîné faute d’historique).'
+        'La prévision du niveau reçu prolonge la tendance récente en ligne droite : ce n’est pas un modèle appris.'
       );
     }
 
@@ -218,6 +218,7 @@ export function runAnomalyDetectionAgent(
         label: 'Puissance reçue (Rx / RSL)',
         measured: m.rx_power_dbm,
         predicted: pRx,
+        predicted_basis: node.rx_forecast_basis,
         theoretical: theo.theoretical_rx_dbm,
         measured_origin: originFor('rx_power_dbm'),
         delta: Number(rxDelta.toFixed(2)),
@@ -233,7 +234,8 @@ export function runAnomalyDetectionAgent(
         metric: 'tx_power_dbm',
         label: 'Puissance émise (Tx)',
         measured: m.tx_power_dbm,
-        predicted: m.tx_power_dbm,
+        predicted: null,
+        predicted_basis: null,
         theoretical: theo.expected_tx_dbm,
         measured_origin: originFor('tx_power_dbm'),
         delta: Number(txDelta.toFixed(2)),
@@ -250,6 +252,7 @@ export function runAnomalyDetectionAgent(
         label: 'Qualité signal (SNR / SINR)',
         measured: m.snr_db,
         predicted: pSnr,
+        predicted_basis: 'tendance',
         theoretical: theo.theoretical_snr_db,
         measured_origin: originFor('snr_db'),
         delta: Number(snrDelta.toFixed(2)),
@@ -266,6 +269,7 @@ export function runAnomalyDetectionAgent(
         label: 'Débit (vs Capacité utile théo.)',
         measured: m.throughput_mbps,
         predicted: pThr,
+        predicted_basis: agent1.training.trained ? 'modele' : 'tendance',
         theoretical: Number(thrTheoRef.toFixed(1)),
         measured_origin: originFor('throughput_mbps'),
         delta: Number(thrDelta.toFixed(1)),
@@ -281,7 +285,8 @@ export function runAnomalyDetectionAgent(
         metric: 'ber',
         label: 'Taux d’erreur binaire (BER)',
         measured: m.ber,
-        predicted: m.ber,
+        predicted: null,
+        predicted_basis: null,
         theoretical: theo.theoretical_ber,
         measured_origin: originFor('ber'),
         delta: Number(
@@ -303,6 +308,7 @@ export function runAnomalyDetectionAgent(
         label: 'Latence (vs M/M/1 théorique)',
         measured: m.latency_ms,
         predicted: pLat,
+        predicted_basis: 'tendance',
         theoretical: theo.theoretical_latency_ms,
         measured_origin: originFor('latency_ms'),
         delta: Number(latDelta.toFixed(2)),
@@ -315,6 +321,12 @@ export function runAnomalyDetectionAgent(
         insufficient_data: latMissing,
       },
     ];
+
+    // An imputed default is neither a measurement nor a base for a forecast
+    for (const d of deltas) {
+      if (!d.insufficient_data) continue;
+      d.measured = d.predicted = d.predicted_basis = d.delta = d.delta_pct = null;
+    }
 
     let status: HealthLevel = 'normal';
     const anomalies: NodeAnomalyAssessment['anomalies'] = [];

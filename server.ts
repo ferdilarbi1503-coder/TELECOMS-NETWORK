@@ -22,7 +22,6 @@ import type {
   SupervisionResponse,
   DecisionsResponse,
   OverviewResponse,
-  QosResponse,
   EnergyResponse,
   SecurityEvent,
   SecurityReport,
@@ -65,7 +64,6 @@ import {
 import { generateGeminiBrief, isGeminiConfigured } from './server/agents/geminiAgent.js';
 import { runFailurePrediction } from './server/agents/failurePredictionAgent.js';
 import { runSupervisor } from './server/agents/supervisorAgent.js';
-import { runQosOptimizer } from './server/agents/qosOptimizer.js';
 import { runEnergySaving } from './server/agents/energySaving.js';
 import { runSecurityAnalysis } from './server/agents/securityAgent.js';
 import { parseSecurityLog, sampleSecurityLog, securityEventsFromAlarms } from './server/agents/securityLog.js';
@@ -893,31 +891,18 @@ async function startServer() {
     res.json(supervisionFor(horizonOf(req.query.horizon_h)));
   });
 
-  // Team decisions on QoS, energy and security proposals, kept in a local file: nothing is applied to the equipment
+  // Team decisions on energy and security proposals, kept in a local file: nothing is applied to the equipment
   const decisionStore = new DecisionStore(DECISIONS_FILE);
   decisionStore.load();
   if (decisionStore.lastError) console.warn(`[décisions] ${decisionStore.lastError}`);
-  const qosDecisions = decisionStore.decisions;
-
-  const qosFor = (horizon: number, sup: SupervisionResponse = supervisionFor(horizon)): QosResponse =>
-    runQosOptimizer({
-      sourceName: agent1State.source_name,
-      entries: rawLogEntries,
-      supervision: sup,
-      thresholds: agent3State.thresholds_used,
-      decisions: qosDecisions,
-    });
-
-  app.get('/api/qos', (req, res) => {
-    res.json(qosFor(horizonOf(req.query.horizon_h)));
-  });
+  const teamDecisions = decisionStore.decisions;
 
   const energyFor = (horizon: number, sup: SupervisionResponse = supervisionFor(horizon)): EnergyResponse =>
     runEnergySaving({
       sourceName: agent1State.source_name,
       entries: rawLogEntries,
       supervision: sup,
-      decisions: qosDecisions,
+      decisions: teamDecisions,
     });
 
   app.get('/api/energy', (req, res) => {
@@ -933,7 +918,7 @@ async function startServer() {
       syslogRunning: Boolean(syslogReceiver?.running),
       entries: rawLogEntries,
       supervision: sup,
-      decisions: qosDecisions,
+      decisions: teamDecisions,
     });
 
   app.get('/api/security', (req, res) => {
@@ -974,8 +959,8 @@ async function startServer() {
     res.json(payload);
   });
 
-  // One decision store for QoS, energy and security proposals (their ids never collide)
-  app.post(['/api/qos/decision', '/api/energy/decision', '/api/security/decision'], (req, res) => {
+  // One decision store for energy and security proposals (their ids never collide)
+  app.post(['/api/energy/decision', '/api/security/decision'], (req, res) => {
     const id = typeof req.body?.id === 'string' ? req.body.id.trim().slice(0, 300) : '';
     const status = req.body?.status;
     const comment = typeof req.body?.comment === 'string' ? req.body.comment.trim().slice(0, 500) : '';
@@ -1016,24 +1001,22 @@ async function startServer() {
     alarmSourceNote,
   });
 
-  // The Excel report also carries the optimisation, energy and security results with the team's decisions
+  // The Excel report also carries the energy and security results with the team's decisions
   const fullReportState = (horizon: number): ReportState => {
     const sup = supervisionFor(horizon);
     return {
       ...reportState(horizon),
-      qos: qosFor(horizon, sup),
       energy: energyFor(horizon, sup),
       security: securityReport(horizon, sup),
     };
   };
 
-  // What waits for a decision in the QoS, energy and security modules, and the live collection state
+  // What waits for a decision in the energy and security modules, and the live collection state
   app.get('/api/overview', (req, res) => {
     const horizon = horizonOf(req.query.horizon_h);
     const sup = supervisionFor(horizon);
     const payload: OverviewResponse = buildOverview({
       sourceName: agent1State.source_name,
-      qos: qosFor(horizon, sup),
       energy: energyFor(horizon, sup),
       security: securityReport(horizon, sup),
       snmp: snmpStatus(),
@@ -1473,7 +1456,7 @@ async function startServer() {
       const e = err as Error & { statusCode?: number };
       const status = e.statusCode ?? 500;
       res.status(status).json({
-        error: e.message || 'Erreur lors de la synthèse IA Gemini.',
+        error: e.message || 'Erreur lors de la synthèse IA.',
       });
     }
   });

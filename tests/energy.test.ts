@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import type { EquipmentLogEntry, QosDecision } from '../shared/types.js';
+import type { EquipmentLogEntry, TeamDecision } from '../shared/types.js';
 import { generateSampleEquipmentLogs } from '../server/agents/sampleLogs.js';
 import { parseEquipmentLogContent, runLogTrainingAgent } from '../server/agents/logTrainingAgent.js';
 import { runTheoreticalSimAgent, TECH_PRESETS } from '../server/agents/theoreticalSimAgent.js';
@@ -9,7 +9,7 @@ import { runAnomalyDetectionAgent } from '../server/agents/anomalyDetectionAgent
 import { runSupervisor } from '../server/agents/supervisorAgent.js';
 import { runEnergySaving } from '../server/agents/energySaving.js';
 
-function energy(entries: EquipmentLogEntry[], decisions?: Map<string, QosDecision>) {
+function energy(entries: EquipmentLogEntry[], decisions?: Map<string, TeamDecision>) {
   const agent1 = runLogTrainingAgent({ entries, detectedFormat: 'sample' });
   const agent3 = runAnomalyDetectionAgent(agent1, runTheoreticalSimAgent(TECH_PRESETS.microwave_18ghz, agent1));
   const supervision = runSupervisor({ sourceName: 'test', entries, agent1, agent3, alarms: [], prediction: null, equipment: [] });

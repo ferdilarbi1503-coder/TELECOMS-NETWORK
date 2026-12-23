@@ -2,21 +2,18 @@ import type {
   EnergyResponse,
   OverviewPendingItem,
   OverviewResponse,
-  QosGoal,
-  QosResponse,
   SecurityReport,
   SnmpStatusResponse,
   SyslogStatusResponse,
 } from '../../shared/types.js';
 
 /**
- * Dashboard summary: what waits for the team's decision in the QoS, energy and
+ * Dashboard summary: what waits for the team's decision in the energy and
  * security modules (most urgent first), and whether SNMP and syslog collection run.
  */
 
 export interface OverviewInput {
   sourceName: string;
-  qos: QosResponse;
   energy: EnergyResponse;
   security: SecurityReport;
   snmp: SnmpStatusResponse;
@@ -26,9 +23,6 @@ export interface OverviewInput {
   now?: Date;
 }
 
-const GOAL_ORDER: QosGoal[] = ['Rétablir la qualité', 'Réduire le brouillage', 'Augmenter la capacité', 'Réduire la puissance émise'];
-const CONFIDENCE_ORDER = { élevée: 0, moyenne: 1, faible: 2 } as const;
-
 export function buildOverview(input: OverviewInput): OverviewResponse {
   const top = input.top ?? 4;
 
@@ -36,15 +30,6 @@ export function buildOverview(input: OverviewInput): OverviewResponse {
   const sec = input.security;
   const pendingIncidents = sec.incidents.filter((i) => i.decision === null);
   const sevCount = (s: string) => pendingIncidents.filter((i) => i.severity === s).length;
-
-  // QoS: quality first, then interference, capacity, power; most confident first
-  const pendingQos = input.qos.nodes
-    .flatMap((n) => n.recommendations)
-    .filter((r) => r.decision === null)
-    .sort(
-      (a, b) =>
-        GOAL_ORDER.indexOf(a.goal) - GOAL_ORDER.indexOf(b.goal) || CONFIDENCE_ORDER[a.confidence] - CONFIDENCE_ORDER[b.confidence]
-    );
 
   // Energy: largest saving first
   const allSleep = input.energy.nodes.flatMap((n) => (n.action ? [n.action] : []));
@@ -69,16 +54,6 @@ export function buildOverview(input: OverviewInput): OverviewResponse {
         })
       ),
       log_synthetic: sec.log_synthetic,
-    },
-    qos: {
-      proposals: input.qos.counts.recommendations,
-      pending: pendingQos.length,
-      top: pendingQos.slice(0, top).map((r) => ({
-        id: r.id,
-        node: r.node_id,
-        title: r.action,
-        detail: `${r.goal} · confiance ${r.confidence}`,
-      })),
     },
     energy: {
       proposals: allSleep.length,

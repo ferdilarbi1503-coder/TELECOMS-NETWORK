@@ -160,7 +160,7 @@ export function FinalReportModal({
 
     const txMismatchCount = agent3.assessments.filter((a) => {
       const txD = a.deltas.find((d) => d.metric === 'tx_power_dbm');
-      return txD && !txD.insufficient_data && txD.delta <= -3.5;
+      return txD && txD.delta !== null && txD.delta <= -3.5;
     }).length;
     if (txMismatchCount >= Math.max(2, Math.ceil(agent3.counts.total * 0.6))) {
       comments.push(
@@ -228,7 +228,7 @@ export function FinalReportModal({
       list.push({
         category: 'Calibration physique',
         priority: 'Priorité 3',
-        text: `Renseigner les paramètres réels constructeur (gains d’antenne Tx/Rx, facteur de bruit NF, puissance nominale, pertes connectiques et pluie locale) dans l’onglet « Bilan de liaison » pour éliminer les écarts liés aux presets par défaut.`,
+        text: `Renseigner les paramètres réels constructeur (gains d’antenne Tx/Rx, facteur de bruit NF, puissance nominale, pertes connectiques et pluie locale) dans la vue « Bilan de liaison » (Équipements & mesures) pour éliminer les écarts liés aux presets par défaut.`,
       });
     }
 
@@ -460,7 +460,7 @@ export function FinalReportModal({
             <a
               href="/api/report/maintenance.xlsx"
               download
-              title="Classeur Excel : synthèse, équipements, actions préventives, alarmes, prédiction de pannes, optimisation QoS, énergie et sécurité avec les décisions de l’équipe"
+              title="Classeur Excel : synthèse, équipements, actions préventives, alarmes, prédiction de pannes, énergie et sécurité avec les décisions de l’équipe"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 cursor-pointer"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />

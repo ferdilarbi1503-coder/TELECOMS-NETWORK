@@ -1,6 +1,6 @@
 import type {
   EquipmentLogEntry,
-  QosDecision,
+  TeamDecision,
   SecurityCategory,
   SecurityEvent,
   SecurityEventKind,
@@ -29,7 +29,7 @@ export interface SecurityInput {
   syslogRunning?: boolean;
   entries: EquipmentLogEntry[];
   supervision: SupervisionResponse;
-  decisions?: Map<string, QosDecision>;
+  decisions?: Map<string, TeamDecision>;
 }
 
 /** Password guessing: this many failures from one source within the window. */
@@ -171,7 +171,7 @@ const RESPONSES: Record<SecurityCategory, (ctx: { ip: string | null; user: strin
 };
 
 export function runSecurityAnalysis(input: SecurityInput): SecurityReport {
-  const decisions = input.decisions ?? new Map<string, QosDecision>();
+  const decisions = input.decisions ?? new Map<string, TeamDecision>();
   const events = [...input.events].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
   const names = new Map<string, string>();
   for (const n of input.supervision.nodes) names.set(key(n.node_id), n.node_id);

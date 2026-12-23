@@ -113,6 +113,8 @@ export interface NodeForecastSeries {
   throughput_ci_low: number[];
   throughput_ci_high: number[];
   predicted_rx_dbm: number[];
+  /** How the Rx forecast is made: learnt model, or straight line through the recent levels. */
+  rx_forecast_basis: 'modele' | 'tendance';
   predicted_snr_db: number[];
   predicted_latency_ms: number[];
   latest_entry: EquipmentLogEntry;
@@ -152,6 +154,16 @@ export interface Agent1Result {
     r2_score: number | null;
     rx_rmse_db: number | null;
     snr_rmse_db: number | null;
+    /** Learnt Rx forecast, when it is used on at least one link. */
+    rx_forecast: {
+      links: number;
+      /** Error at the forecast horizon, for the model and for "the level does not change". */
+      rmse_db: number;
+      rmse_persistence_db: number;
+      /** Test days of the training month, or the loaded data itself. */
+      measured_on: 'jours de test' | 'données chargées';
+      note: string;
+    } | null;
     threshold_note: string;
     limitations: string[];
     trained_at: string;
@@ -263,11 +275,14 @@ export interface AnomalyThresholds {
 export interface MetricDelta {
   metric: string;
   label: string;
-  measured: number;
-  predicted: number;
+  /** Null when the source does not measure it (an imputed default is never shown). */
+  measured: number | null;
+  /** Null when nothing forecasts this metric. */
+  predicted: number | null;
+  predicted_basis: 'modele' | 'tendance' | null;
   theoretical: number;
   measured_origin: DataOrigin;
-  delta: number;
+  delta: number | null;
   delta_pct: number | null;
   unit: string;
   status: HealthLevel;
@@ -575,7 +590,7 @@ export interface OverviewPendingItem {
   severity?: 'critique' | 'élevée' | 'moyenne' | 'faible';
 }
 
-/** What waits for a decision across QoS, energy and security, and the state of live collection. */
+/** What waits for a decision across energy and security, and the state of live collection. */
 export interface OverviewResponse {
   generated_at: string;
   source_name: string;
@@ -586,7 +601,6 @@ export interface OverviewResponse {
     top: OverviewPendingItem[];
     log_synthetic: boolean;
   };
-  qos: { proposals: number; pending: number; top: OverviewPendingItem[] };
   energy: {
     proposals: number;
     pending: number;
@@ -890,14 +904,11 @@ export interface SupervisionResponse {
 }
 
 // ===========================================================================
-// QoS optimisation: modulation, transmit power, beamforming, radio resources
+// Team decisions on energy and security proposals
 // ===========================================================================
 
-export type QosLever = 'modulation' | 'puissance' | 'beamforming' | 'ressources';
-export type QosGoal = 'Rétablir la qualité' | 'Réduire le brouillage' | 'Augmenter la capacité' | 'Réduire la puissance émise';
-
 /** The team's decision on a recommendation; nothing is applied by the platform. */
-export interface QosDecision {
+export interface TeamDecision {
   status: 'validée' | 'rejetée';
   at: string;
   comment: string;
@@ -906,7 +917,7 @@ export interface QosDecision {
 export interface DecisionHistoryItem {
   id: string;
   /** null: the decision was cancelled. */
-  status: QosDecision['status'] | null;
+  status: TeamDecision['status'] | null;
   at: string;
   comment: string;
 }
@@ -921,51 +932,6 @@ export interface DecisionsResponse {
   /** Where an unreadable file was moved at start-up. */
   set_aside: string | null;
   history: DecisionHistoryItem[];
-}
-
-export interface QosRecommendation {
-  /** Stable while the proposal is unchanged: node, kind and proposed value. */
-  id: string;
-  node_id: string;
-  lever: QosLever;
-  goal: QosGoal;
-  action: string;
-  current: string | null;
-  proposed: string | null;
-  expected_gain: string;
-  evidence: string[];
-  precaution: string;
-  confidence: 'élevée' | 'moyenne' | 'faible';
-  team: SupervisionTeam;
-  decision: QosDecision | null;
-}
-
-export interface QosNodeKpis {
-  modulation: ModulationOrder | null;
-  /** Low SNR of the recent window (10th percentile), used for modulation choices. */
-  snr_low_db: number | null;
-  rx_dbm: number | null;
-  /** Recent received level minus the sensitivity of the modulation in use. */
-  rx_margin_db: number | null;
-  tx_dbm: number | null;
-  load_pct: number | null;
-  ber: number | null;
-  latency_ms: number | null;
-}
-
-export interface QosNode {
-  node_id: string;
-  system: RadioSystem | null;
-  tech_label: string | null;
-  kpis: QosNodeKpis;
-  /** Highest modulation the recent radio conditions support, and what that rests on. */
-  supported_modulation: ModulationOrder | null;
-  modulation_basis: 'SNR mesuré' | 'niveau reçu et sensibilité du profil' | null;
-  /** QoS problems seen on the latest measurements. */
-  issues: string[];
-  recommendations: QosRecommendation[];
-  /** Levers that cannot be assessed, with the reason. */
-  not_assessable: string[];
 }
 
 // ===========================================================================
@@ -992,7 +958,7 @@ export interface EnergyAction {
   wake_up: string;
   confidence: 'élevée' | 'moyenne' | 'faible';
   team: SupervisionTeam;
-  decision: QosDecision | null;
+  decision: TeamDecision | null;
 }
 
 export interface EnergyNode {
@@ -1096,7 +1062,7 @@ export interface SecurityIncident {
   event_count: number;
   evidence: string[];
   response: SecurityResponse;
-  decision: QosDecision | null;
+  decision: TeamDecision | null;
 }
 
 export interface SecurityReport {
@@ -1168,24 +1134,4 @@ export interface SecurityUploadResponse {
   skipped: number;
   log_source: string;
   warnings: string[];
-}
-
-export interface QosResponse {
-  generated_at: string;
-  source_name: string;
-  target_ber: number;
-  upshift_margin_db: number;
-  /** SNR each modulation needs for the target BER (AWGN, uncoded). */
-  modulation_thresholds: { modulation: ModulationOrder; snr_db: number }[];
-  counts: {
-    nodes: number;
-    with_recommendations: number;
-    recommendations: number;
-    by_lever: Record<QosLever, number>;
-    validated: number;
-    rejected: number;
-    skipped_failed: number;
-  };
-  notes: string[];
-  nodes: QosNode[];
 }

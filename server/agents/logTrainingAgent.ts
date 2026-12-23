@@ -13,6 +13,8 @@ import type {
 import { clip } from '../rng.js';
 import { generateSampleEquipmentLogs } from './sampleLogs.js';
 import { TECH_PRESETS } from './theoreticalSimAgent.js';
+import { checkRxModel, inTrainedBand, predictRxChange, rxFeatures, rxHorizon, rxSamples } from './rxForecast.js';
+import { RX_FORECAST } from './rxForecastWeights.js';
 
 /** Operating thresholds checked on each equipment's latest measurement. */
 const SNR_MIN_DB = 18;
@@ -1278,7 +1280,7 @@ export function runLogTrainingAgent(options: {
   const limitations: string[] = [];
   if (throughputAbsentFromSource) {
     limitations.push(
-      'Entraînement non effectué : le débit (throughput_mbps) est absent de la source. Les valeurs affichées sont des valeurs par défaut imputées, qui ne peuvent servir ni de cible d’apprentissage ni de base de métriques (RMSE, MAPE, R²).'
+      'Modèle de débit non entraîné : le débit (throughput_mbps) est absent de la source. Rien n’est donc prédit pour le débit, et aucune métrique n’est calculée (RMSE, MAPE, R²).'
     );
   } else if (!canTrain) {
     limitations.push(
@@ -1304,8 +1306,35 @@ export function runLogTrainingAgent(options: {
       `Qualité des données partielle (${dataQuality.overall_score_pct}%), susceptible de réduire la fiabilité des prédictions.`
     );
   }
+  // Learnt Rx forecast: microwave links with 6 h of levels every 5 min. A check on the loaded
+  // data decides when it is long enough; otherwise only the trained band is trusted.
+  const rxLinks = [...byNode.entries()].flatMap(([nid, rows]) => {
+    const latest = rows[rows.length - 1];
+    if ((latest.tech_type ?? inferTechFromNodeId(nid)) !== 'microwave_18ghz' || !isMeasured(latest, 'rx_power_dbm')) return [];
+    const samples = rxSamples(rows);
+    const features = samples.length > 0 ? rxFeatures(samples, samples.length - 1) : null;
+    return features ? [{ nid, samples, features, trainedBand: inTrainedBand(latest.frequency_ghz) }] : [];
+  });
+  const lastForecastMin = Math.max(3, Math.round(horizonMinutes / 5)) * 5;
+  const rxScore = rxHorizon(lastForecastMin);
+  const rxCheck = checkRxModel(rxLinks.map((l) => l.samples), lastForecastMin);
+  const rxFeaturesByNode = new Map(
+    rxScore ? rxLinks.filter((l) => (rxCheck ? rxCheck.rmse_model < rxCheck.rmse_persistence : l.trainedBand)).map((l) => [l.nid, l.features]) : []
+  );
+  const rxForecast: Agent1Result['training']['rx_forecast'] =
+    rxScore && rxFeaturesByNode.size > 0
+      ? {
+          links: rxFeaturesByNode.size,
+          rmse_db: Number((rxCheck?.rmse_model ?? rxScore.rmse_test).toFixed(2)),
+          rmse_persistence_db: Number((rxCheck?.rmse_persistence ?? rxScore.rmse_persistence).toFixed(2)),
+          measured_on: rxCheck ? 'données chargées' : 'jours de test',
+          note: `Modèle appris sur ${RX_FORECAST.links} liaisons réelles (${RX_FORECAST.source}). Erreur à +${lastForecastMin} min sur des jours non utilisés pour l’apprentissage : ${rxScore.rmse_test} dB, contre ${rxScore.rmse_persistence} dB si l’on suppose que le niveau ne change pas ; pendant un évanouissement : ${rxScore.rmse_fade_test} dB contre ${rxScore.rmse_fade_persistence} dB.`,
+        }
+      : null;
   limitations.push(
-    'Les dérives Rx/SNR/latence sont extrapolées par régression linéaire locale sans variable météorologique ni événements de bascule.'
+    rxForecast
+      ? 'Le SNR et la latence, s’ils sont mesurés, sont prolongés en ligne droite. La prévision Rx ne connaît pas la météo : elle n’annonce pas une averse avant que le niveau commence à baisser.'
+      : 'Les dérives Rx/SNR/latence sont prolongées en ligne droite, sans variable météorologique ni événements de bascule.'
   );
 
   const globalConfidence: ConfidenceLevel = !canTrain
@@ -1380,6 +1409,7 @@ export function runLogTrainingAgent(options: {
     const predSnr: number[] = [];
     const predLat: number[] = [];
 
+    const rxModel = rxFeaturesByNode.get(nid);
     let curThrNorm = latest.throughput_mbps / cap;
     let curRx = latest.rx_power_dbm;
     let curSnr = latest.snr_db;
@@ -1413,7 +1443,8 @@ export function runLogTrainingAgent(options: {
       }
 
       curThrNorm = blendedMbps / cap;
-      curRx = clip(latest.rx_power_dbm + rxSlopePerMin * minsAhead, -115, 25);
+      const rxChange = rxModel ? predictRxChange(rxModel, minsAhead) : null;
+      curRx = clip(latest.rx_power_dbm + (rxChange ?? rxSlopePerMin * minsAhead), -115, 25);
       curSnr = clip(latest.snr_db + snrSlopePerMin * minsAhead, -5, 50);
       curLat = clip(latest.latency_ms + latSlopePerMin * minsAhead, 0.5, 500);
 
@@ -1484,6 +1515,7 @@ export function runLogTrainingAgent(options: {
       throughput_ci_low: ciLow,
       throughput_ci_high: ciHigh,
       predicted_rx_dbm: predRx,
+      rx_forecast_basis: rxModel ? 'modele' : 'tendance',
       predicted_snr_db: predSnr,
       predicted_latency_ms: predLat,
       latest_entry: latest,
@@ -1528,8 +1560,10 @@ export function runLogTrainingAgent(options: {
       model_name: canTrain
         ? 'Modèle autorégressif multivarié (prévision du débit)'
         : throughputAbsentFromSource
-          ? 'Projection locale uniquement (modèle AR non entraîné : débit absent de la source)'
-          : 'Projection locale uniquement (modèle AR non entraîné : données insuffisantes)',
+          ? rxForecast
+            ? 'Modèle de prévision du niveau reçu (Rx)'
+            : 'Tendance locale uniquement (modèle de débit non entraîné : débit absent de la source)'
+          : 'Tendance locale uniquement (modèle de débit non entraîné : données insuffisantes)',
       trained: canTrain,
       validation_status: validationStatus,
       confidence_level: globalConfidence,
@@ -1542,6 +1576,7 @@ export function runLogTrainingAgent(options: {
       r2_score: trainedModel && trainedModel.r2 !== null ? Number(trainedModel.r2.toFixed(3)) : null,
       rx_rmse_db: rxRmse,
       snr_rmse_db: snrRmse,
+      rx_forecast: rxForecast,
       threshold_note: thresholdNote,
       limitations,
       trained_at: new Date().toISOString(),

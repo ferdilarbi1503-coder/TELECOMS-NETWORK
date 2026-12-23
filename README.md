@@ -7,7 +7,7 @@ Plateforme web de supervision et de maintenance préventive des **systèmes radi
 
 Elle lit les mesures et les alarmes des équipements (import Excel ou CSV, collecte SNMP). Elle les compare à un bilan de liaison théorique et classe chaque équipement en **normal**, **risque** ou **critique**, avec des actions préventives. Elle estime aussi le risque de panne à quelques heures.
 
-Le **superviseur radio** réunit ces analyses pour l'équipe Télécom. Il détecte les dégradations avant la panne, les cellules et liaisons qui vont saturer et le brouillage entre sites voisins. Il donne les causes probables avec leurs preuves, propose des actions correctives et classe les interventions par priorité (voir « Superviseur radio »). L'**optimisation de la QoS** propose ensuite des réglages de modulation, de puissance, de beamforming et de ressources radio, que l'équipe valide ou rejette (voir « Optimisation de la QoS »). L'**économie d'énergie** propose la mise en veille des cellules peu chargées, avec un gain estimé (voir « Économie d'énergie »). Le volet **sécurité** détecte les intrusions, les comportements suspects et le brouillage, et propose des réponses graduées (voir « Sécurité »).
+Le **superviseur radio** réunit ces analyses pour l'équipe Télécom. Il détecte les dégradations avant la panne, les cellules et liaisons qui vont saturer et le brouillage entre sites voisins. Il donne les causes probables avec leurs preuves, propose des actions correctives et classe les interventions par priorité (voir « Superviseur radio »). L'**économie d'énergie** propose la mise en veille des cellules peu chargées, avec un gain estimé (voir « Économie d'énergie »). Le volet **sécurité** détecte les intrusions, les comportements suspects et le brouillage, et propose des réponses graduées (voir « Sécurité »).
 
 Les équipements hors de ce périmètre sont reconnus et listés comme « hors périmètre », mais exclus des analyses : cœur de réseau (MME, SMF, AMF…), transport optique (fibre, DWDM, SDH) et routeurs IP.
 
@@ -51,7 +51,7 @@ Le port est fixé à 3000 dans [server/config.ts](server/config.ts).
 
 | Agent | Fichier | Rôle |
 |---|---|---|
-| 1. Journaux et prévision | [server/agents/logTrainingAgent.ts](server/agents/logTrainingAgent.ts) | Lit CSV, JSON ou Syslog, convertit les unités, mesure la qualité des données, entraîne une régression autorégressive du débit et signale, sur la dernière mesure, les seuils d'exploitation dépassés (SNR, BER, température, Rx, charge). Ces seuils sont une règle fixe : le risque de panne affiché sur la fiche de l'équipement vient de l'agent de prédiction. |
+| 1. Journaux et prévision | [server/agents/logTrainingAgent.ts](server/agents/logTrainingAgent.ts) | Lit CSV, JSON ou Syslog, convertit les unités, mesure la qualité des données, entraîne une régression autorégressive du débit, prévoit le niveau reçu (voir « Prévision du niveau reçu ») et signale, sur la dernière mesure, les seuils d'exploitation dépassés (SNR, BER, température, Rx, charge). Ces seuils sont une règle fixe : le risque de panne affiché sur la fiche de l'équipement vient de l'agent de prédiction. |
 | 2. Simulation théorique | [server/agents/theoreticalSimAgent.ts](server/agents/theoreticalSimAgent.ts) | Bilan de liaison radio (voir ci-dessous), Shannon-Hartley, taux d'erreur M-QAM, file M/M/1, Erlang-B. |
 | 3. Détection d'anomalies | [server/agents/anomalyDetectionAgent.ts](server/agents/anomalyDetectionAgent.ts) | Compare mesuré, prédit et théorique selon des seuils réglables, puis propose des actions préventives. |
 | Prédiction de pannes | [server/agents/failurePredictionAgent.ts](server/agents/failurePredictionAgent.ts) | Apprend sur l'historique des alarmes la probabilité d'une alarme majeure dans les prochaines heures, pour chaque équipement (voir plus bas). |
@@ -93,7 +93,7 @@ La technologie de chaque équipement est détectée automatiquement (voir plus b
 
 Au démarrage, le serveur charge [data/openrainer_lepida_fh_real.csv](data/openrainer_lepida_fh_real.csv) : 864 relevés réels de 12 liaisons FH pendant une tempête (19 août 2022, Émilie-Romagne). Source : OpenRainER-CML, Lepida S.c.p.A., DOI [10.5281/zenodo.10593848](https://doi.org/10.5281/zenodo.10593848), licence CC BY 4.0.
 
-Ce jeu ne contient que la puissance émise et reçue, la fréquence et la distance. Le débit, le SNR, le BER et la latence en sont absents. Conséquence : l'agent 1 **ne s'entraîne pas** sur ce jeu et l'indique dans ses limitations. Pour obtenir un modèle entraîné, importez des journaux qui contiennent ces mesures, ou utilisez le jeu synthétique intégré (`POST /api/agents/run-pipeline` avec `{"useSample": true}`). Ce jeu synthétique compte 11 équipements, avec toutes les technologies : FH, mmWave, 2G, 3G, 4G et 5G.
+Ce jeu ne contient que la puissance émise et reçue, la fréquence et la distance. Le débit, le SNR, le BER et la latence en sont absents. Ils sont affichés « non mesuré », sans prévision. Conséquence : le modèle de **débit** ne s'entraîne pas sur ce jeu, et l'agent 1 l'indique dans ses limitations. Le niveau reçu, lui, est prévu par un modèle appris (voir « Prévision du niveau reçu »). Pour obtenir un modèle de débit entraîné, importez des journaux qui contiennent ces mesures, ou utilisez le jeu synthétique intégré (`POST /api/agents/run-pipeline` avec `{"useSample": true}`). Ce jeu synthétique compte 11 équipements, avec toutes les technologies : FH, mmWave, 2G, 3G, 4G et 5G.
 
 #### Alarmes de démonstration, dérivées des mesures
 
@@ -215,16 +215,43 @@ Le port standard 514 demande des droits administrateur : l'exemple utilise donc 
 L'heure retenue est celle de l'équipement si elle porte un fuseau horaire et ne s'écarte pas de plus de 24 h de l'heure de réception. Sinon, c'est l'heure de réception, en particulier pour la RFC 3164, qui n'a ni année ni fuseau.
 
 **Ce que deviennent les messages.**
-- **Message de sécurité** (connexion, changement de configuration, redémarrage, porte du site…) : il devient un événement de l'onglet Sécurité, avec l'origine « syslog ». Il n'est pas compté en plus comme alarme.
+- **Message de sécurité** (connexion, changement de configuration, redémarrage, porte du site…) : il devient un événement de la vue Sécurité du Superviseur, avec l'origine « syslog ». Il n'est pas compté en plus comme alarme.
 - **Autre message de sévérité `err` ou plus grave** : il devient une alarme. `emerg`, `alert` et `crit` donnent une alarme critique, `err` une alarme majeure. La coupure de service n'est pas déduite d'un message syslog.
 - **Autres messages** : ils sont seulement listés dans le panneau.
 
-L'onglet Sécurité se met à jour toutes les 15 s pendant la réception.
+La vue Sécurité se met à jour toutes les 15 s pendant la réception.
 
 **Limites.**
 - Le syslog n'est pas authentifié. Une adresse source UDP peut être usurpée : le filtrage par adresse limite le bruit, mais ce n'est pas un contrôle d'accès. Réservez le port au réseau de gestion, par exemple avec un pare-feu.
 - Le syslog chiffré (TLS, RFC 5425) n'est pas pris en charge.
 - Les alarmes syslog s'ajoutent à la liste d'alarmes du jeu de données affiché : charger un autre jeu de données remplace cette liste.
+
+### Prévision du niveau reçu (Rx)
+
+Pour les faisceaux hertziens, l'agent 1 prévoit le niveau reçu jusqu'à l'horizon choisi (60 min par défaut) avec un modèle appris ([server/agents/rxForecast.ts](server/agents/rxForecast.ts)).
+
+**Données.** Mesures OpenRainER d'août 2022 : 141 liaisons autour de 25 GHz, un relevé toutes les 5 min. Les jours sont séparés : apprentissage du 1er au 14 et les 21 et 22 août, validation du 15 au 18, test du 23 au 31. Le 19 août, affiché par l'application, est exclu des trois. Les liaisons sont les mêmes dans les trois périodes.
+
+**Méthode.** Une régression linéaire régularisée (ridge) par horizon, de 5 à 180 min. Elle prédit la variation du niveau à partir de cinq grandeurs : l'écart au niveau nominal (médiane des 6 dernières heures), la variation sur 5 et 30 min, l'écart moyen et l'écart-type sur 30 min.
+
+**Résultats à 60 min** (RMSE en dB) :
+
+| Méthode | Jours de test | Pendant un évanouissement (≥ 3 dB) | Tempête du 19 août |
+|---|---|---|---|
+| Modèle | **2,08** | **8,28** | **5,04** |
+| Le niveau ne change pas | 2,40 | 13,01 | 5,69 |
+| Retour au niveau nominal | 2,61 | 12,74 | 6,34 |
+| Tendance linéaire | 3,09 | 19,07 | 7,37 |
+
+**Quand il est utilisé.** Il faut 6 h de niveaux mesurés, au moins toutes les 5 min. Si les données chargées permettent au moins 100 vérifications, le modèle n'est gardé que s'il y fait mieux que « le niveau ne change pas ». Sinon, il n'est utilisé que dans sa bande d'apprentissage (à 1 GHz près). Dans les autres cas, l'écran affiche une « tendance » : une droite, sans apprentissage, moins fiable.
+
+**Limites.**
+- Le gain vient surtout de la fin des évanouissements. Sur l'ensemble des heures, surtout calmes, l'erreur absolue moyenne est la même que sans modèle (0,53 dB contre 0,52 dB).
+- Pendant un évanouissement, l'erreur reste forte (environ 8 dB) : c'est une indication, pas une base pour une manœuvre automatique.
+- Sans donnée météo, le modèle n'annonce pas une averse avant que le niveau commence à baisser.
+- Il a été appris sur un seul mois, un seul opérateur et une seule bande de fréquences.
+
+Pour refaire l'apprentissage : `python -I scripts/train_rx_forecast.py <CML_202208….nc.gz> server/agents/rxForecastWeights.ts`.
 
 ### Prédiction de pannes
 
@@ -278,7 +305,7 @@ Le modèle ne voit que les alarmes, ni les mesures radio ni les KPI. Une panne q
 ### Tableau de bord et rapport de maintenance
 
 **Tableau de bord.** Le premier onglet montre :
-- en tête, le bloc **« À décider »** : les incidents de sécurité, les propositions QoS et les propositions de veille qui attendent la décision de l'équipe, les plus urgents d'abord (gravité de l'incident ; rétablissement de la qualité avant le brouillage, la capacité puis la puissance ; plus grande économie d'énergie). Chaque carte ouvre son onglet. Le bloc indique aussi si la collecte SNMP et la réception syslog sont actives ; il se met à jour toutes les 30 s pendant la collecte ;
+- en tête, le bloc **« À décider »** : les incidents de sécurité et les propositions de veille qui attendent la décision de l'équipe, les plus urgents d'abord (gravité de l'incident ; plus grande économie d'énergie). Chaque carte ouvre son onglet. Le bloc indique aussi si la collecte SNMP et la réception syslog sont actives ; il se met à jour toutes les 30 s pendant la collecte ;
 - les alarmes actives, dont les critiques et majeures, et celles à impact service ;
 - les équipements à risque de panne élevé à 6 h ;
 - les équipements détectés, par technologie radio, avec ceux hors périmètre ;
@@ -287,26 +314,25 @@ Le modèle ne voit que les alarmes, ni les mesures radio ni les KPI. Une panne q
 - les équipements les plus en alarme ;
 - les six interventions les plus prioritaires du superviseur radio.
 
-**Rapport.** Le bouton « Rapport » ajoute une section « Alarmes et prédiction de pannes », imprimable en PDF par le navigateur. Son bouton **Export Excel** (`GET /api/report/maintenance.xlsx`) télécharge un classeur de 8 onglets :
+**Rapport.** Le bouton « Rapport » ajoute une section « Alarmes et prédiction de pannes », imprimable en PDF par le navigateur. Son bouton **Export Excel** (`GET /api/report/maintenance.xlsx`) télécharge un classeur de 7 onglets :
 
 | Onglet | Contenu |
 |---|---|
-| Synthèse | Chiffres clés : équipements, alarmes par sévérité et leur origine, état des liaisons mesurées, risque de panne et scores du modèle, propositions QoS et énergie, incidents de sécurité, décisions de l'équipe |
+| Synthèse | Chiffres clés : équipements, alarmes par sévérité et leur origine, état des liaisons mesurées, risque de panne et scores du modèle, propositions de veille, incidents de sécurité, décisions de l'équipe |
 | Équipements | Une ligne par équipement : constructeur, modèle, technologie, état des mesures (agent 3), risque de panne et son facteur principal, alarmes |
 | Actions préventives | Inspections pour les équipements à risque de panne élevé, puis actions de l'agent 3, de la plus urgente à la moins urgente |
 | Alarmes | Toutes les alarmes, de la plus récente à la plus ancienne |
 | Prédiction de pannes | Méthode, période d'entraînement et de test, scores comparés à la règle naïve, poids du modèle, remarques |
-| Optimisation QoS | Une ligne par proposition : levier, objectif, valeur actuelle et proposée, gain attendu, précaution, preuves |
 | Énergie | Une ligne par équipement : charge, proposition de veille et économie estimée, ou la raison de l'absence de proposition |
 | Sécurité | Une ligne par incident : gravité, période, réponse graduée et ses actions, effet sur le service, preuves |
 
-Les onglets QoS, Énergie et Sécurité indiquent pour chaque proposition la décision de l'équipe (« validée », « rejetée » ou « en attente »), avec sa date et son commentaire. Le classeur garde ainsi la trace de ce qui a été décidé (voir « Décisions de l'équipe »).
+Les feuilles Énergie et Sécurité indiquent pour chaque proposition la décision de l'équipe (« validée », « rejetée » ou « en attente »), avec sa date et son commentaire. Le classeur garde ainsi la trace de ce qui a été décidé (voir « Décisions de l'équipe »).
 
 Les textes venant des fichiers importés sont écrits comme du texte et jamais comme des formules Excel.
 
 ### Superviseur radio
 
-L'onglet « Superviseur » ([server/agents/supervisorAgent.ts](server/agents/supervisorAgent.ts)) fait le diagnostic de chaque équipement radio à partir des mesures, des alarmes, du bilan théorique et du risque de panne appris. Le tableau de bord en reprend les six interventions les plus prioritaires.
+L'onglet « Superviseur » réunit trois vues : Diagnostic, Énergie et Sécurité. La vue « Diagnostic » ([server/agents/supervisorAgent.ts](server/agents/supervisorAgent.ts)) fait le diagnostic de chaque équipement radio à partir des mesures, des alarmes, du bilan théorique et du risque de panne appris. Le tableau de bord en reprend les six interventions les plus prioritaires.
 
 | Fonction | Méthode |
 |---|---|
@@ -326,26 +352,9 @@ L'onglet « Superviseur » ([server/agents/supervisorAgent.ts](server/agents/sup
 - Le brouillage n'est pas évaluable sans SNR mesuré. C'est le cas des liaisons OpenRainER, qui ne mesurent que le niveau reçu.
 - Le jeu intégré place ses sites à des positions fictives et contient deux cellules 5G voisines qui se brouillent, pour montrer la détection entre sites.
 
-### Optimisation de la QoS
-
-L'onglet « Optimisation QoS » ([server/agents/qosOptimizer.ts](server/agents/qosOptimizer.ts)) propose des réglages pour chaque équipement radio, à partir des mesures et du diagnostic du superviseur. Chaque proposition donne les mesures qui la justifient, le gain attendu, une précaution et l'équipe concernée. L'équipe la **valide** ou la **rejette**. La plateforme n'envoie rien aux équipements : une proposition validée s'applique sur le gestionnaire du constructeur.
-
-| Levier | Propositions |
-|---|---|
-| Modulation | **FH et mmWave :** monter en modulation quand le SNR bas récent (10ᵉ centile sur 2 h) dépasse le seuil de la modulation supérieure de 3 dB ; descendre quand il ne tient plus la modulation en place. **Cellules 4G/5G :** activer une modulation plus élevée. Une cellule dont le SNR est trop bas est signalée comme problème, car sa modulation suit l'adaptation de lien. **Sans SNR mesuré** (FH) : le niveau reçu est comparé aux sensibilités du profil ; si les évanouissements passent sous le seuil de la modulation nominale mais restent au-dessus de QPSK, vérifier que l'ACM est actif. |
-| Puissance | Activer l'ATPC quand la marge par temps clair dépasse 16 dB (10 dB gardés). Augmenter la marge du bond quand un évanouissement passe sous le seuil QPSK. Rétablir une puissance émise en baisse. Sur une cellule brouillée, baisser la puissance par pas de 1 dB tant que la marge de couverture reste d'au moins 6 dB. |
-| Beamforming | Cellules 5G : restreindre les faisceaux orientés vers la cellule voisine brouillée ; activer le MU-MIMO en cas de congestion. Liaisons mmWave désalignées : relancer l'alignement automatique du faisceau. Antenne active supposée, confiance faible à moyenne. |
-| Ressources radio | Cellule congestionnée : délester vers les cellules voisines mesurées, chargées à moins de 60 % et sans dégradation ni brouillage. S'il n'y en a pas, ajouter une porteuse. Liaison FH congestionnée : élargir ou agréger un canal. Brouillage entre sites : réattribuer le canal. |
-
-**Seuils de modulation.** Une modulation est gardée tant que son BER reste sous le seuil de risque de l'onglet Anomalies (10⁻⁵ par défaut). Les seuils de SNR sont calculés avec le modèle AWGN sans codage de l'application. Ils sont donc prudents : avec le codage, les seuils des constructeurs sont plus bas, et la fiche du constructeur fait foi.
-
-**Limites.**
-- Les équipements en panne sont exclus : il faut d'abord rétablir le service (voir Superviseur).
-- Sans SNR ni débit mesurés, les leviers correspondants sont marqués « non évalués ». C'est le cas des liaisons OpenRainER : seules les propositions fondées sur le niveau reçu y apparaissent.
-
 ### Économie d'énergie
 
-L'onglet « Énergie » ([server/agents/energySaving.ts](server/agents/energySaving.ts)) repère les périodes de faible activité de chaque cellule dans la charge mesurée (débit / capacité). Il propose une mise en veille, que l'équipe valide ou rejette. La plateforme n'envoie rien aux équipements.
+La vue « Énergie » du Superviseur ([server/agents/energySaving.ts](server/agents/energySaving.ts)) repère les périodes de faible activité de chaque cellule dans la charge mesurée (débit / capacité). Il propose une mise en veille, que l'équipe valide ou rejette. La plateforme n'envoie rien aux équipements.
 
 | Proposition | Condition |
 |---|---|
@@ -363,12 +372,12 @@ Ce sont des estimations, pas des relevés de compteur. Pour une antenne active 5
 
 **Limites.**
 - Les heures creuses habituelles ne sont données que si l'historique couvre au moins 24 h ; sinon, le gain est calculé sur la période observée.
-- Les faisceaux hertziens ne sont jamais mis en veille, car la liaison serait coupée. La réduction de puissance rayonnée relève de l'ATPC (onglet Optimisation QoS). Les liaisons OpenRainER n'ont donc aucune proposition.
+- Les faisceaux hertziens ne sont jamais mis en veille, car la liaison serait coupée. La puissance rayonnée se réduit avec l'ATPC, sur le gestionnaire du constructeur. Les liaisons OpenRainER n'ont donc aucune proposition.
 - Le jeu intégré contient deux cellules peu chargées pour la démonstration : ENB-4G-02, à côté de ENB-4G-01, et GNB-5G-05, isolée.
 
 ### Sécurité
 
-L'onglet « Sécurité » ([server/agents/securityAgent.ts](server/agents/securityAgent.ts)) détecte les intrusions et les comportements suspects, ainsi que le brouillage volontaire.
+La vue « Sécurité » du Superviseur ([server/agents/securityAgent.ts](server/agents/securityAgent.ts)) détecte les intrusions et les comportements suspects, ainsi que le brouillage volontaire.
 
 **Sources analysées.**
 - **Journal de sécurité injecté** : bouton « Importer un journal » ou `POST /api/security/upload`. Formats lus ([server/agents/securityLog.ts](server/agents/securityLog.ts)) : syslog RFC 3164 ou RFC 5424, lignes commençant par une date ISO, ou CSV avec les colonnes horodatage, équipement et message. Un journal importé par « Journaux » est aussi lu, s'il contient des événements de sécurité.
@@ -399,7 +408,7 @@ Les niveaux de réponse sont gradués : 1 surveiller, 2 vérifier, 3 contenir, 4
 
 ### Décisions de l'équipe
 
-Les propositions QoS, les veilles et les réponses de sécurité sont validées ou rejetées par l'équipe ; la plateforme n'applique rien aux équipements. Les décisions sont enregistrées dans `data/decisions.json` ([server/decisionStore.ts](server/decisionStore.ts)) et sont donc conservées au redémarrage du serveur. La variable `DECISIONS_FILE` change l'emplacement du fichier.
+Les propositions de veille et les réponses de sécurité sont validées ou rejetées par l'équipe ; la plateforme n'applique rien aux équipements. Les décisions sont enregistrées dans `data/decisions.json` ([server/decisionStore.ts](server/decisionStore.ts)) et sont donc conservées au redémarrage du serveur. La variable `DECISIONS_FILE` change l'emplacement du fichier.
 
 - Ce fichier décrit l'activité de votre réseau : il n'est pas versionné.
 - Il contient la décision en cours de chaque proposition (statut, date, commentaire) et l'historique de toutes les décisions et annulations, dans la limite des 10 000 plus récentes. `GET /api/decisions` donne cet historique.
@@ -427,16 +436,14 @@ Une décision est liée à l'identifiant de la proposition, qui dépend de l'éq
 | GET | `/api/equipment` | Équipements détectés, avec les indices et le niveau de confiance |
 | GET | `/api/alarms` | Alarmes des équipements radio (`node_id`, `active=1`, `limit`) ; `source_note` indique des alarmes dérivées |
 | GET | `/api/dashboard` | Données du tableau de bord (alarmes par sévérité et dans le temps, équipements, risque de panne ; `horizon_h`, défaut 6) |
-| GET | `/api/report/maintenance.xlsx` | Rapport Excel : maintenance préventive, optimisation QoS, énergie et sécurité avec les décisions de l'équipe (`horizon_h`, défaut 6) |
+| GET | `/api/report/maintenance.xlsx` | Rapport Excel : maintenance préventive, énergie et sécurité avec les décisions de l'équipe (`horizon_h`, défaut 6) |
 | GET | `/api/prediction` | Risque de panne par équipement, évaluation et poids du modèle (`horizon_h`, 1 à 72, défaut 6) |
 | GET | `/api/supervision` | Superviseur radio : dégradations, congestion, brouillage, causes probables, actions proposées et priorités (`horizon_h` du risque de panne, défaut 6) |
-| GET | `/api/qos` | Optimisation de la QoS : propositions de modulation, puissance, beamforming et ressources radio, avec leur décision |
-| POST | `/api/qos/decision` | Décision de l'équipe sur une proposition (`id`, `status` : `validée`, `rejetée` ou `null` pour annuler, `comment`) |
 | GET | `/api/energy` | Économie d'énergie : périodes de faible activité, propositions de veille et gain estimé |
-| POST | `/api/energy/decision` | Décision de l'équipe sur une proposition de veille (mêmes champs que `/api/qos/decision`) |
+| POST | `/api/energy/decision` | Décision de l'équipe sur une proposition de veille (`id`, `status` : `validée`, `rejetée` ou `null` pour annuler, `comment`) |
 | GET | `/api/security` | Sécurité : événements, incidents et réponses graduées proposées |
 | POST | `/api/security/upload` | Injection d'un journal de sécurité (`fileName`, `content`, `mode` : `replace` ou `append`) |
-| POST | `/api/security/decision` | Décision de l'équipe sur la réponse à un incident (mêmes champs que `/api/qos/decision`) |
+| POST | `/api/security/decision` | Décision de l'équipe sur la réponse à un incident (mêmes champs que `/api/energy/decision`) |
 | GET | `/api/overview` | Bloc « À décider » du tableau de bord : incidents et propositions en attente de décision, état de la collecte SNMP et syslog |
 | GET | `/api/decisions` | Fichier des décisions, nombre de décisions en cours et historique, du plus récent au plus ancien (`limit`, défaut 200) |
 | GET | `/api/agents/presets` | Préréglages des 6 technologies radio |

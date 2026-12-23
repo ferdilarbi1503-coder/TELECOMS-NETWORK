@@ -17,10 +17,10 @@ test('decisions survive a restart, with their history; a cancellation is recorde
     a.load();
     assert.equal(a.decisions.size, 0, 'no file yet: empty');
 
-    const d = a.set('qos:ENB-4G-01:puissance', 'validée', 'fenêtre de nuit', new Date('2026-12-23T08:00:00Z'));
+    const d = a.set('veille:ENB-4G-01:test', 'validée', 'fenêtre de nuit', new Date('2026-12-23T08:00:00Z'));
     assert.deepEqual(d, { status: 'validée', at: '2026-12-23T08:00:00.000Z', comment: 'fenêtre de nuit' });
     a.set('sec:compromission:GNB-5G-01', 'rejetée', '', new Date('2026-12-23T08:01:00Z'));
-    a.set('qos:ENB-4G-01:puissance', null, '', new Date('2026-12-23T08:02:00Z'));
+    a.set('veille:ENB-4G-01:test', null, '', new Date('2026-12-23T08:02:00Z'));
     assert.equal(a.set('inconnue', null, ''), null, 'cancelling nothing is not recorded');
     assert.equal(a.lastError, null);
     assert.ok(fs.existsSync(file), 'the folder is created');
@@ -34,9 +34,9 @@ test('decisions survive a restart, with their history; a cancellation is recorde
     assert.deepEqual(
       b.recentHistory().map((h) => [h.id, h.status]),
       [
-        ['qos:ENB-4G-01:puissance', null],
+        ['veille:ENB-4G-01:test', null],
         ['sec:compromission:GNB-5G-01', 'rejetée'],
-        ['qos:ENB-4G-01:puissance', 'validée'],
+        ['veille:ENB-4G-01:test', 'validée'],
       ],
       'most recent first'
     );
@@ -85,9 +85,9 @@ test('a write failure keeps the decision in memory and says so', () => {
     fs.writeFileSync(blocker, '');
     const s = new DecisionStore(path.join(blocker, 'decisions.json'));
     s.load();
-    const d = s.set('qos:A', 'validée', '');
+    const d = s.set('veille:A', 'validée', '');
     assert.equal(d?.status, 'validée');
-    assert.equal(s.decisions.get('qos:A')?.status, 'validée', 'still applied in memory');
+    assert.equal(s.decisions.get('veille:A')?.status, 'validée', 'still applied in memory');
     assert.match(s.lastError ?? '', /non enregistrées/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

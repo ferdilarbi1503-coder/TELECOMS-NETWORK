@@ -75,7 +75,9 @@ export function buildCsvInjectionFeedback(a1: Agent1Result): InjectionFeedback {
     );
   } else {
     details.push(
-      'Modèle non entraîné : moins de 10 transitions chronologiques disponibles dans ce fichier.'
+      a1.training.rx_forecast
+        ? `Prévision du niveau reçu (Rx) active sur ${a1.training.rx_forecast.links} liaison(s). ${a1.training.limitations[0]}`
+        : (a1.training.limitations[0] ?? 'Modèle non entraîné.')
     );
   }
   if (missing.length > 0) {
@@ -331,6 +333,10 @@ export function Agent1LogsView({
     setSelectedNodeId(a1.nodes[0]?.node_id ?? '');
   };
 
+  // An imputed default is not a measurement: it is shown as "not measured"
+  const isMeasured = (n: { missing_critical_fields: string[] }, field: string) => !n.missing_critical_fields.includes(field);
+  const rxForecast = agent1.training.rx_forecast;
+
   // Build combined history + forecast arrays for selected node
   const thrLabels = activeNode
     ? [
@@ -450,9 +456,16 @@ export function Agent1LogsView({
           </div>
         </div>
         <div>
-          <div className="text-xs text-slate-500">RMSE Signal Rx</div>
-          <div className="text-lg font-mono font-semibold text-slate-900 mt-0.5">
-            {agent1.training.rx_rmse_db !== null ? (
+          <div className="text-xs text-slate-500">{rxForecast ? `Erreur Rx à +${agent1.horizon_minutes} min` : 'RMSE Signal Rx'}</div>
+          <div className="text-lg font-mono font-semibold text-slate-900 mt-0.5" title={rxForecast?.note}>
+            {rxForecast ? (
+              <>
+                {rxForecast.rmse_db.toFixed(2)} <span className="text-xs font-normal text-slate-500">dB</span>
+                <div className="text-[10px] font-sans font-normal text-slate-500">
+                  {rxForecast.rmse_persistence_db.toFixed(2)} dB sans modèle ({rxForecast.measured_on})
+                </div>
+              </>
+            ) : agent1.training.rx_rmse_db !== null ? (
               <>
                 {agent1.training.rx_rmse_db.toFixed(2)}{' '}
                 <span className="text-xs font-normal text-slate-500">dB</span>
@@ -515,7 +528,7 @@ export function Agent1LogsView({
         </div>
         <div className="space-y-2 border-t lg:border-t-0 lg:border-l border-slate-200 pt-3 lg:pt-0 lg:pl-4">
           <div className="font-semibold text-slate-900">
-            Statut & limites du modèle ({agent1.training.trained ? 'Entraîné' : 'Non entraîné'})
+            Statut & limites du modèle de débit ({agent1.training.trained ? 'Entraîné' : 'Non entraîné'})
           </div>
           <ul className="list-disc list-inside text-[11px] text-slate-600 space-y-0.5">
             {agent1.training.limitations.map((lim, idx) => (
@@ -751,9 +764,8 @@ export function Agent1LogsView({
               />
             ) : (
               <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md p-4">
-                Modèle autorégressif non entraîné : moins de 10 transitions chronologiques
-                disponibles. Ajoutez davantage de relevés horodatés pour activer l’entraînement et la
-                validation.
+                {agent1.training.limitations[0] ?? 'Modèle de débit non entraîné.'}
+                {rxForecast && <p className="mt-2 text-slate-700">Niveau reçu (Rx) : {rxForecast.note}</p>}
               </div>
             )}
           </div>
@@ -782,22 +794,24 @@ export function Agent1LogsView({
                   <div>
                     <div className="text-slate-500">Débit actuel / Tendance</div>
                     <div className="font-mono font-semibold text-slate-900 mt-0.5">
-                      {activeNode.latest_entry.throughput_mbps.toFixed(0)} Mbps ·{' '}
-                      {activeNode.throughput_trend_mbps_per_h >= 0 ? '+' : ''}
-                      {activeNode.throughput_trend_mbps_per_h.toFixed(0)}/h
+                      {isMeasured(activeNode, 'throughput_mbps')
+                        ? `${activeNode.latest_entry.throughput_mbps.toFixed(0)} Mbps · ${activeNode.throughput_trend_mbps_per_h >= 0 ? '+' : ''}${activeNode.throughput_trend_mbps_per_h.toFixed(0)}/h`
+                        : 'non mesuré'}
                     </div>
                   </div>
                   <div>
                     <div className="text-slate-500">Tx / Rx mesurés</div>
                     <div className="font-mono font-semibold text-slate-900 mt-0.5">
-                      {activeNode.latest_entry.tx_power_dbm} / {activeNode.latest_entry.rx_power_dbm} dBm
+                      {isMeasured(activeNode, 'tx_power_dbm') ? activeNode.latest_entry.tx_power_dbm : '—'} /{' '}
+                      {isMeasured(activeNode, 'rx_power_dbm') ? activeNode.latest_entry.rx_power_dbm : '—'} dBm
                     </div>
                   </div>
                   <div>
                     <div className="text-slate-500">SNR / Dérive</div>
                     <div className="font-mono font-semibold text-slate-900 mt-0.5">
-                      {activeNode.latest_entry.snr_db} dB ·{' '}
-                      {activeNode.snr_drift_db_per_h.toFixed(2)}/h
+                      {isMeasured(activeNode, 'snr_db')
+                        ? `${activeNode.latest_entry.snr_db} dB · ${activeNode.snr_drift_db_per_h.toFixed(2)}/h`
+                        : 'non mesuré'}
                     </div>
                   </div>
                   <div>
@@ -829,57 +843,75 @@ export function Agent1LogsView({
                   </span>
                 </div>
 
-                <ScientificLineChart
-                  title={`Débit mesuré & prévu (${activeNode.node_id})`}
-                  unit="Mbps"
-                  height={195}
-                  splitIndex={histLen - 1}
-                  xLabels={thrLabels}
-                  series={[
-                    { label: 'Mesuré', values: padNull(fullThrHist), color: '#0f172a' },
-                    {
-                      label: `Prédit (+${agent1.horizon_minutes} min)`,
-                      values: fullThrPred,
+                {isMeasured(activeNode, 'throughput_mbps') && (
+                  <ScientificLineChart
+                    title={`Débit mesuré & prévu (${activeNode.node_id})`}
+                    unit="Mbps"
+                    height={195}
+                    splitIndex={histLen - 1}
+                    xLabels={thrLabels}
+                    series={[
+                      { label: 'Mesuré', values: padNull(fullThrHist), color: '#0f172a' },
+                      {
+                        label: `Prédit (+${agent1.horizon_minutes} min)`,
+                        values: fullThrPred,
+                        color: '#1d4ed8',
+                        dashed: true,
+                      },
+                    ]}
+                    band={{
+                      low: ciLow,
+                      high: ciHigh,
                       color: '#1d4ed8',
-                      dashed: true,
-                    },
-                  ]}
-                  band={{
-                    low: ciLow,
-                    high: ciHigh,
-                    color: '#1d4ed8',
-                  }}
-                />
+                    }}
+                  />
+                )}
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <ScientificLineChart
-                    title="Puissance Rx (historique & tendance)"
-                    unit="dBm"
-                    height={165}
-                    splitIndex={histLen - 1}
-                    xLabels={thrLabels}
-                    series={[
-                      {
-                        label: 'Rx dBm',
-                        values: [...activeNode.history_rx_dbm, ...activeNode.predicted_rx_dbm],
-                        color: '#b45309',
-                      },
-                    ]}
-                  />
-                  <ScientificLineChart
-                    title="Qualité signal SNR / SINR"
-                    unit="dB"
-                    height={165}
-                    splitIndex={histLen - 1}
-                    xLabels={thrLabels}
-                    series={[
-                      {
-                        label: 'SNR dB',
-                        values: [...activeNode.history_snr_db, ...activeNode.predicted_snr_db],
-                        color: '#15803d',
-                      },
-                    ]}
-                  />
+                {(!isMeasured(activeNode, 'throughput_mbps') || !isMeasured(activeNode, 'snr_db')) && (
+                  <p className="text-[11px] text-slate-500">
+                    Courbes non affichées, car la source ne mesure pas{' '}
+                    {[!isMeasured(activeNode, 'throughput_mbps') && 'le débit', !isMeasured(activeNode, 'snr_db') && 'le SNR']
+                      .filter(Boolean)
+                      .join(' et ')}
+                    .
+                  </p>
+                )}
+
+                <div className={`grid grid-cols-1 gap-4 ${isMeasured(activeNode, 'snr_db') ? 'md:grid-cols-2' : ''}`}>
+                  {isMeasured(activeNode, 'rx_power_dbm') && (
+                    <ScientificLineChart
+                      title={`Puissance Rx (historique et ${activeNode.rx_forecast_basis === 'modele' ? 'prévision du modèle' : 'tendance'} +${agent1.horizon_minutes} min)`}
+                      unit="dBm"
+                      minSpan={10}
+                      splitLabel={activeNode.rx_forecast_basis === 'modele' ? 'Modèle IA' : 'Tendance'}
+                      height={165}
+                      splitIndex={histLen - 1}
+                      xLabels={thrLabels}
+                      series={[
+                        {
+                          label: 'Rx dBm',
+                          values: [...activeNode.history_rx_dbm, ...activeNode.predicted_rx_dbm],
+                          color: '#b45309',
+                        },
+                      ]}
+                    />
+                  )}
+                  {isMeasured(activeNode, 'snr_db') && (
+                    <ScientificLineChart
+                      title="Qualité signal SNR / SINR"
+                      unit="dB"
+                      height={165}
+                      splitIndex={histLen - 1}
+                      xLabels={thrLabels}
+                      series={[
+                        {
+                          label: 'SNR dB',
+                          values: [...activeNode.history_snr_db, ...activeNode.predicted_snr_db],
+                          color: '#15803d',
+                        },
+                      ]}
+                    />
+                  )}
                 </div>
               </>
             )}
@@ -921,22 +953,22 @@ export function Agent1LogsView({
                   </td>
                   <td className="px-3 py-2 text-slate-600">{n.tech_type}</td>
                   <td className="px-3 py-2 text-right font-mono">
-                    {n.latest_entry.throughput_mbps.toFixed(1)}
+                    {isMeasured(n, 'throughput_mbps') ? n.latest_entry.throughput_mbps.toFixed(1) : '—'}
                   </td>
                   <td className="px-3 py-2 text-right font-mono">
-                    {n.latest_entry.tx_power_dbm.toFixed(1)}
+                    {isMeasured(n, 'tx_power_dbm') ? n.latest_entry.tx_power_dbm.toFixed(1) : '—'}
                   </td>
                   <td className="px-3 py-2 text-right font-mono">
-                    {n.latest_entry.rx_power_dbm.toFixed(1)}
+                    {isMeasured(n, 'rx_power_dbm') ? n.latest_entry.rx_power_dbm.toFixed(1) : '—'}
                   </td>
                   <td className="px-3 py-2 text-right font-mono">
-                    {n.latest_entry.snr_db.toFixed(1)}
+                    {isMeasured(n, 'snr_db') ? n.latest_entry.snr_db.toFixed(1) : '—'}
                   </td>
                   <td className="px-3 py-2 text-right font-mono">
-                    {n.latest_entry.ber.toExponential(1)}
+                    {isMeasured(n, 'ber') ? n.latest_entry.ber.toExponential(1) : '—'}
                   </td>
                   <td className="px-3 py-2 text-right font-mono">
-                    {n.latest_entry.latency_ms.toFixed(1)} ms
+                    {isMeasured(n, 'latency_ms') ? `${n.latest_entry.latency_ms.toFixed(1)} ms` : '—'}
                   </td>
                   <td className="px-4 py-2 text-right font-mono">
                     {n.rx_drift_db_per_h >= 0 ? '+' : ''}

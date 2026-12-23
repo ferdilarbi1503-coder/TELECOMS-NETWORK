@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
-import type { Agent3Result, AlarmEvent, AlarmSeverity, QosDecision, SnmpStatusResponse, SyslogStatusResponse } from '../shared/types.js';
+import type { Agent3Result, AlarmEvent, AlarmSeverity, TeamDecision, SnmpStatusResponse, SyslogStatusResponse } from '../shared/types.js';
 import { buildOverview } from '../server/reports/overview.js';
 import { runFailurePrediction } from '../server/agents/failurePredictionAgent.js';
 import { alarmTimeline, buildDashboard, buildMaintenanceWorkbook, type ReportState } from '../server/reports/maintenanceReport.js';
@@ -10,7 +10,6 @@ import { generateSampleEquipmentLogs } from '../server/agents/sampleLogs.js';
 import { runLogTrainingAgent } from '../server/agents/logTrainingAgent.js';
 import { runTheoreticalSimAgent, TECH_PRESETS } from '../server/agents/theoreticalSimAgent.js';
 import { runSupervisor } from '../server/agents/supervisorAgent.js';
-import { runQosOptimizer } from '../server/agents/qosOptimizer.js';
 import { runEnergySaving } from '../server/agents/energySaving.js';
 import { runSecurityAnalysis } from '../server/agents/securityAgent.js';
 import { parseSecurityLog, sampleSecurityLog } from '../server/agents/securityLog.js';
@@ -125,15 +124,14 @@ test('maintenance workbook: 5 sheets, every alarm, text never turned into a form
   assert.ok(summary.some((r) => r[0] === 'Alarmes actives' && Number(r[1]) === 1));
 });
 
-test('full report: QoS, energy and security sheets with the team decisions', () => {
+test('full report: energy and security sheets with the team decisions', () => {
   const entries = generateSampleEquipmentLogs();
   const agent1 = runLogTrainingAgent({ entries, detectedFormat: 'sample' });
   const a3 = runAnomalyDetectionAgent(agent1, runTheoreticalSimAgent(TECH_PRESETS.microwave_18ghz, agent1));
   const supervision = runSupervisor({ sourceName: 'test', entries, agent1, agent3: a3, alarms: [], prediction: null, equipment: [] });
   const events = parseSecurityLog(sampleSecurityLog(entries[entries.length - 1].timestamp)).events;
-  const decisions = new Map<string, QosDecision>();
+  const decisions = new Map<string, TeamDecision>();
   const run = () => ({
-    qos: runQosOptimizer({ sourceName: 'test', entries, supervision, thresholds: a3.thresholds_used, decisions }),
     energy: runEnergySaving({ sourceName: 'test', entries, supervision, decisions }),
     security: runSecurityAnalysis({ sourceName: 'test', events, logSource: 'demo.log', logSynthetic: true, entries, supervision, decisions }),
   });
@@ -153,14 +151,9 @@ test('full report: QoS, energy and security sheets with the team decisions', () 
     'Actions préventives',
     'Alarmes',
     'Prédiction de pannes',
-    'Optimisation QoS',
     'Énergie',
     'Sécurité',
   ]);
-
-  const qos = XLSX.utils.sheet_to_json<Record<string, string>>(wb.Sheets['Optimisation QoS']);
-  assert.equal(qos.length, r.qos.counts.recommendations);
-  assert.ok(qos.every((row) => row['Décision de l’équipe'] === 'en attente'));
 
   const energy = XLSX.utils.sheet_to_json<Record<string, string>>(wb.Sheets['Énergie']);
   const rejected = energy.find((row) => row['Équipement'] === sleep.node_id);
@@ -201,11 +194,6 @@ test('full report: QoS, energy and security sheets with the team decisions', () 
   assert.ok(!o.energy.top.some((a) => a.id === sleep.id));
   const pendingSaving = r.energy.nodes.flatMap((n) => (n.action && !n.action.decision ? [n.action.saving_w] : [])).reduce((a, b) => a + b, 0);
   assert.equal(o.energy.pending_saving_w, Math.round(pendingSaving));
-  assert.equal(o.qos.pending, r.qos.counts.recommendations);
-  assert.ok(o.qos.top.length > 0 && o.qos.top.length <= 4);
-  const goals = o.qos.top.map((q) => q.detail.split(' · ')[0]);
-  const goalOrder = ['Rétablir la qualité', 'Réduire le brouillage', 'Augmenter la capacité', 'Réduire la puissance émise'];
-  assert.deepEqual(goals.map((g) => goalOrder.indexOf(g)), [...goals.map((g) => goalOrder.indexOf(g))].sort((a, b) => a - b));
   assert.deepEqual(o.live.syslog, { configured: true, running: true, received: 12, refused: 1, security_events: 3 });
   assert.equal(o.live.snmp.running, false);
 

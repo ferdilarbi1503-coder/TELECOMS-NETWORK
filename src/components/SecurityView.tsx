@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { Check, FileUp, Info, ListTree, ShieldCheck, X } from 'lucide-react';
 import type {
-  QosDecision,
+  TeamDecision,
   SecurityEventKind,
   SecurityIncident,
   SecurityReport,
@@ -92,7 +92,7 @@ export function SecurityView({ refreshKey }: { refreshKey: string }) {
     }
   };
 
-  const decide = async (inc: SecurityIncident, status: QosDecision['status'] | null) => {
+  const decide = async (inc: SecurityIncident, status: TeamDecision['status'] | null) => {
     setPending(inc.id);
     try {
       const res = await fetch('/api/security/decision', {

@@ -19,6 +19,7 @@ function statusMeta(level: HealthLevel): { label: string; glyph: string; textCla
 
 export function Agent3AnomaliesView({
   agent3,
+  horizonMinutes,
   aiBrief,
   aiError,
   aiLoading,
@@ -26,6 +27,7 @@ export function Agent3AnomaliesView({
   onUpdateThresholds,
 }: {
   agent3: Agent3Result;
+  horizonMinutes: number;
   aiBrief: GeminiAgentBrief | null;
   aiError: string | null;
   aiLoading: boolean;
@@ -89,7 +91,7 @@ export function Agent3AnomaliesView({
             ) : (
               <Sparkles className="w-3.5 h-3.5" />
             )}
-            Synthèse IA Gemini
+            Synthèse IA
           </button>
         </div>
       </div>
@@ -252,12 +254,12 @@ export function Agent3AnomaliesView({
         </div>
       </div>
 
-      {/* Gemini AI Executive Brief */}
+      {/* AI executive brief */}
       {(aiBrief || aiError) && (
         <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-900">
-              Diagnostic de synthèse IA ({aiBrief ? aiBrief.model : 'Gemini'})
+              Diagnostic de synthèse IA
             </h2>
             {aiBrief && (
               <span className="text-xs text-slate-500">
@@ -421,7 +423,9 @@ export function Agent3AnomaliesView({
                       <tr>
                         <th className="text-left px-3 py-2 font-medium">Indicateur</th>
                         <th className="text-right px-2 py-2 font-medium">Mesuré</th>
-                        <th className="text-right px-2 py-2 font-medium">Prédit IA</th>
+                        <th className="text-right px-2 py-2 font-medium whitespace-nowrap">
+                          {active.deltas.some((d) => d.predicted_basis === 'modele') ? 'Prévision' : 'Tendance'} +{horizonMinutes} min
+                        </th>
                         <th className="text-right px-2 py-2 font-medium">Théorique</th>
                         <th className="text-right px-2 py-2 font-medium">Écart</th>
                         <th className="text-left px-3 py-2 font-medium">Verdict</th>
@@ -430,8 +434,10 @@ export function Agent3AnomaliesView({
                     <tbody className="divide-y divide-slate-100">
                       {active.deltas.map((d) => {
                         const meta = statusMeta(d.status);
-                        const fmt = (v: number) =>
-                          d.metric === 'ber'
+                        const fmt = (v: number | null) =>
+                          v === null
+                            ? '—'
+                            : d.metric === 'ber'
                             ? v.toExponential(1)
                             : Math.abs(v) >= 100
                               ? v.toFixed(0)
@@ -447,23 +453,35 @@ export function Agent3AnomaliesView({
                               </div>
                               <div className="text-[10px] text-slate-500">
                                 Risk : {d.threshold_risk} · Critique : {d.threshold_critique}
-                                {d.insufficient_data ? ' · Non mesuré (ignoré)' : ''}
-                              </div>
+                                                              </div>
                             </td>
-                            <td className="px-2 py-2 text-right font-mono">{fmt(d.measured)}</td>
+                            <td className="px-2 py-2 text-right font-mono">
+                              {d.measured === null ? <span className="font-sans text-slate-500 whitespace-nowrap">non mesuré</span> : fmt(d.measured)}
+                            </td>
                             <td className="px-2 py-2 text-right font-mono text-blue-700">
                               {fmt(d.predicted)}
+                              {d.predicted_basis && (
+                                <div className="font-sans text-[10px] text-slate-500 whitespace-nowrap">
+                                  {d.predicted_basis === 'modele' ? 'modèle IA' : 'tendance'}
+                                </div>
+                              )}
                             </td>
                             <td className="px-2 py-2 text-right font-mono text-slate-600">
                               {fmt(d.theoretical)}
                             </td>
                             <td className="px-2 py-2 text-right font-mono">
-                              {d.delta >= 0 ? '+' : ''}
-                              {d.delta.toFixed(d.metric === 'throughput_mbps' ? 0 : 2)}{' '}
-                              <span className="text-[10px] text-slate-500">{d.unit}</span>
+                              {d.delta === null ? (
+                                '—'
+                              ) : (
+                                <>
+                                  {d.delta >= 0 ? '+' : ''}
+                                  {d.delta.toFixed(d.metric === 'throughput_mbps' ? 0 : 2)}{' '}
+                                  <span className="text-[10px] text-slate-500">{d.unit}</span>
+                                </>
+                              )}
                             </td>
-                            <td className={`px-3 py-2 whitespace-nowrap ${meta.textClass}`}>
-                              {meta.glyph} {meta.label}
+                            <td className={`px-3 py-2 whitespace-nowrap ${d.measured === null ? 'text-slate-500' : meta.textClass}`}>
+                              {d.measured === null ? 'non évalué' : `${meta.glyph} ${meta.label}`}
                             </td>
                           </tr>
                         );

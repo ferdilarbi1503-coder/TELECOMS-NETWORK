@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
 import { Check, Info, Leaf, Moon, PowerOff, X, Zap } from 'lucide-react';
-import type { EnergyAction, EnergyResponse, QosDecision } from '../../shared/types';
+import type { EnergyAction, EnergyResponse, TeamDecision } from '../../shared/types';
 
 type Filter = 'propositions' | 'toutes';
 
@@ -35,7 +35,7 @@ export function EnergyView({ refreshKey }: { refreshKey: string }) {
     return () => controller.abort();
   }, [refreshKey]);
 
-  const decide = async (a: EnergyAction, status: QosDecision['status'] | null) => {
+  const decide = async (a: EnergyAction, status: TeamDecision['status'] | null) => {
     setPending(a.id);
     try {
       const res = await fetch('/api/energy/decision', {

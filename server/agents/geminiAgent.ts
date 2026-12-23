@@ -17,7 +17,7 @@ export async function generateGeminiBrief(
 ): Promise<GeminiAgentBrief> {
   if (!isGeminiConfigured()) {
     const err = new Error(
-      "Clé API Gemini non configurée sur le serveur (Settings > Secrets : GEMINI_API_KEY)."
+      "Synthèse IA indisponible : clé API non configurée sur le serveur (voir « Configuration » dans le README)."
     );
     (err as Error & { statusCode?: number }).statusCode = 503;
     throw err;
@@ -43,6 +43,7 @@ export async function generateGeminiBrief(
       r2: agent1.training.r2_score,
       rx_rmse_db: agent1.training.rx_rmse_db,
       snr_rmse_db: agent1.training.snr_rmse_db,
+      prevision_rx: agent1.training.rx_forecast,
       limites: agent1.training.limitations,
     },
     simulation_theorique_ref: {
@@ -136,7 +137,7 @@ export async function generateGeminiBrief(
 
   const raw = interaction.output_text?.trim();
   if (!raw) {
-    throw new Error('Réponse vide renvoyée par le modèle Gemini.');
+    throw new Error('Réponse vide renvoyée par le modèle d’IA.');
   }
 
   const parsed = JSON.parse(raw) as Omit<GeminiAgentBrief, 'model' | 'generated_at'>;

@@ -3,7 +3,7 @@ import type {
   EnergyNode,
   EnergyResponse,
   EquipmentLogEntry,
-  QosDecision,
+  TeamDecision,
   RadioSystem,
   SupervisedNode,
   SupervisionResponse,
@@ -25,7 +25,7 @@ export interface EnergyInput {
   sourceName: string;
   entries: EquipmentLogEntry[];
   supervision: SupervisionResponse;
-  decisions?: Map<string, QosDecision>;
+  decisions?: Map<string, TeamDecision>;
 }
 
 /**
@@ -99,7 +99,7 @@ interface CellInfo {
 }
 
 export function runEnergySaving(input: EnergyInput): EnergyResponse {
-  const decisions = input.decisions ?? new Map<string, QosDecision>();
+  const decisions = input.decisions ?? new Map<string, TeamDecision>();
 
   const rowsByNode = new Map<string, EquipmentLogEntry[]>();
   for (const e of input.entries) {
@@ -172,7 +172,7 @@ export function runEnergySaving(input: EnergyInput): EnergyResponse {
       nodes.push({
         ...base,
         reason:
-          'Faisceau hertzien : la consommation de l’ODU est surtout fixe et la liaison ne peut pas dormir sans couper le trafic. Réduire la puissance rayonnée relève de l’ATPC (onglet Optimisation QoS).',
+          'Faisceau hertzien : la consommation de l’ODU est surtout fixe et la liaison ne peut pas dormir sans couper le trafic. La puissance rayonnée se réduit avec l’ATPC, sur le gestionnaire du constructeur.',
       });
       continue;
     }
@@ -362,7 +362,7 @@ export function runEnergySaving(input: EnergyInput): EnergyResponse {
     `Veille complète : charge sous ${fmt(LOW_LOAD * 100, 0)} % pendant au moins ${MIN_WINDOW_MIN} min, et une cellule à moins de ${OVERLAP_KM} km (couverture supposée commune) qui reste sous ${fmt(ABSORB_MAX_LOAD * 100, 0)} % de charge avec le trafic repris. Sinon, veille partielle sous ${fmt(PARTIAL_LOAD * 100, 0)} %.`,
     'Les heures creuses habituelles ne sont données que si l’historique couvre au moins 24 h ; sinon, le gain est calculé sur la période observée.',
   ];
-  if (links > 0) notes.push(`${links} faisceau(x) hertzien(s) : pas de mise en veille possible sans couper la liaison ; voir l’ATPC dans l’onglet Optimisation QoS.`);
+  if (links > 0) notes.push(`${links} faisceau(x) hertzien(s) : pas de mise en veille possible sans couper la liaison.`);
   if (notMeasured > 0) notes.push(`${notMeasured} cellule(s) sans débit mesuré : périodes de faible activité inconnues.`);
 
   return {
