@@ -211,7 +211,7 @@ export function FinalReportModal({
       list.push({
         category: 'Prévention des dérives',
         priority: 'Priorité 2',
-        text: `Surveiller de près les ${agent3.counts.risk} lien(s) en état « Risk » (tendance Rx/SNR/latence) et planifier une vérification préventive (pointage antenne, filtrage interférences ou délestage QoS) avant passage en critique.`,
+        text: `Surveiller de près les ${agent3.counts.risk} lien(s) en état « Risk » (tendance Rx/SNR/latence) et planifier une vérification préventive (pointage antenne, filtrage interférences ou délestage du trafic) avant passage en critique.`,
       });
     }
 

@@ -462,8 +462,8 @@ export function runAnomalyDetectionAgent(
       });
       actions.push({
         priority: levelToPriority(worstLevel(thrStatus, latStatus)),
-        action: `Délestage / rééquilibrage MPLS et activation QoS prioritaire sur ${node.node_id}.`,
-        command: `NMS> reroute --src ${node.node_id} --offload-pct 30 --qos strict-priority`,
+        action: `Délestage / rééquilibrage MPLS et priorité au trafic critique sur ${node.node_id}.`,
+        command: `NMS> reroute --src ${node.node_id} --offload-pct 30 --priority strict`,
         eta_before_failure_min: node.time_to_critical_min,
         expected_impact: 'Ramène la charge ρ sous 0,70 et divise la latence M/M/1 par ~2,5.',
       });
