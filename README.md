@@ -7,7 +7,7 @@ Plateforme web de supervision et de maintenance préventive des **systèmes radi
 
 Elle lit les mesures et les alarmes des équipements (import Excel ou CSV, collecte SNMP). Elle les compare à un bilan de liaison théorique et classe chaque équipement en **normal**, **risque** ou **critique**, avec des actions préventives. Elle estime aussi le risque de panne à quelques heures.
 
-Le **superviseur radio** réunit ces analyses pour l'équipe Télécom. Il détecte les dégradations avant la panne, les cellules et liaisons qui vont saturer et le brouillage entre sites voisins. Il donne les causes probables avec leurs preuves, propose des actions correctives et classe les interventions par priorité (voir « Superviseur radio »). L'**optimisation de la QoS** propose ensuite des réglages de modulation, de puissance, de beamforming et de ressources radio, que l'équipe valide ou rejette (voir « Optimisation de la QoS »). L'**économie d'énergie** propose la mise en veille des cellules peu chargées, avec un gain estimé (voir « Économie d'énergie »).
+Le **superviseur radio** réunit ces analyses pour l'équipe Télécom. Il détecte les dégradations avant la panne, les cellules et liaisons qui vont saturer et le brouillage entre sites voisins. Il donne les causes probables avec leurs preuves, propose des actions correctives et classe les interventions par priorité (voir « Superviseur radio »). L'**optimisation de la QoS** propose ensuite des réglages de modulation, de puissance, de beamforming et de ressources radio, que l'équipe valide ou rejette (voir « Optimisation de la QoS »). L'**économie d'énergie** propose la mise en veille des cellules peu chargées, avec un gain estimé (voir « Économie d'énergie »). Le volet **sécurité** détecte les intrusions, les comportements suspects et le brouillage, et propose des réponses graduées (voir « Sécurité »).
 
 Les équipements hors de ce périmètre sont reconnus et listés comme « hors périmètre », mais exclus des analyses : cœur de réseau (MME, SMF, AMF…), transport optique (fibre, DWDM, SDH) et routeurs IP.
 
@@ -319,6 +319,36 @@ Ce sont des estimations, pas des relevés de compteur. Pour une antenne active 5
 - Les faisceaux hertziens ne sont jamais mis en veille, car la liaison serait coupée. La réduction de puissance rayonnée relève de l'ATPC (onglet Optimisation QoS). Les liaisons OpenRainER n'ont donc aucune proposition.
 - Le jeu intégré contient deux cellules peu chargées pour la démonstration : ENB-4G-02, à côté de ENB-4G-01, et GNB-5G-05, isolée.
 
+### Sécurité
+
+L'onglet « Sécurité » ([server/agents/securityAgent.ts](server/agents/securityAgent.ts)) détecte les intrusions et les comportements suspects, ainsi que le brouillage volontaire.
+
+**Sources analysées.**
+- **Journal de sécurité injecté** : bouton « Importer un journal » ou `POST /api/security/upload`. Formats lus ([server/agents/securityLog.ts](server/agents/securityLog.ts)) : syslog RFC 3164 ou RFC 5424, lignes commençant par une date ISO, ou CSV avec les colonnes horodatage, équipement et message. Un journal importé par « Journaux » est aussi lu, s'il contient des événements de sécurité.
+- **Alarmes et traps SNMP déjà reçus** : échecs d'authentification SNMP (`authenticationFailure`), redémarrages (`coldStart`, `warmStart`) et alarmes de porte ou d'intrusion.
+- **Mesures radio**, pour la signature d'un brouillage.
+
+Seules les lignes qui correspondent à un événement de sécurité sont gardées : échec ou réussite de connexion, requête SNMP refusée, changement de configuration (marqué « radio » s'il touche la puissance, la fréquence, le canal ou le tilt), redémarrage et accès au site.
+
+| Incident | Règle | Réponse |
+|---|---|---|
+| Compte compromis | Au moins 5 échecs de connexion depuis la même source en 10 min, puis une connexion réussie depuis cette source dans l'heure. Les changements faits dans les 2 h suivantes sont rattachés à l'incident. | 4 : désactiver le compte, bloquer l'adresse, restaurer la configuration, escalader au SOC |
+| Tentatives répétées | Au moins 5 échecs en 10 min, sans connexion réussie ensuite | 3 : bloquer l'adresse sur l'accès de gestion |
+| Échecs isolés | Au moins 3 échecs, sans rafale | 1 : surveiller |
+| Requêtes SNMP refusées | Au moins 3 requêtes refusées | 2 : vérifier la configuration SNMP ; restreindre l'accès au NMS |
+| Changement de configuration | Hors heures ouvrées (7 h–20 h UTC), ou par un compte sans connexion journalisée sur l'équipement | 2 : retrouver l'auteur et le ticket, comparer avec la sauvegarde |
+| Redémarrages répétés | Au moins 2 redémarrages en 24 h | 2 : vérifier la cause |
+| Accès au site | Alarme de porte ou d'intrusion | 2 pendant les heures ouvrées ; 3 la nuit (astreinte, équipe sur site) |
+| Brouillage soudain | SNR en chute d'au moins 6 dB en quelques mesures, alors que le niveau reçu reste stable (à ±1,5 dB) | 3 : mesure spectrale et localisation, délestage, ne pas monter la puissance |
+| Brouillage sur plusieurs cellules | La même chute, au même moment, sur plusieurs cellules voisines | 4 : en plus, signalement à l'autorité de régulation des fréquences |
+
+Les niveaux de réponse sont gradués : 1 surveiller, 2 vérifier, 3 contenir, 4 isoler et escalader. Chaque incident affiche ses preuves, l'équipe concernée et l'effet de la réponse sur le service. L'équipe valide ou rejette la réponse. Rien n'est appliqué automatiquement, et aucune réponse ne coupe une cellule.
+
+**Limites.**
+- Les journaux sans fuseau horaire sont lus en UTC, et les heures ouvrées sont exprimées en UTC.
+- Le brouillage n'est recherché que sur les cellules dont le SNR est mesuré : il n'y en a pas dans les données OpenRainER.
+- Le jeu intégré charge un journal de sécurité de démonstration, généré par le programme et signalé comme tel dans l'interface. Ses adresses IP viennent des plages réservées à la documentation (RFC 5737). Il contient aussi une cellule brouillée, ENB-4G-03, et ce journal est retiré quand un autre jeu de données est chargé.
+
 ## Limites connues
 
 - **Jeu synthétique intégré** : `useSample` charge des journaux générés par programme (`server/agents/sampleLogs.ts`), pas des mesures réelles.
@@ -344,6 +374,9 @@ Ce sont des estimations, pas des relevés de compteur. Pour une antenne active 5
 | POST | `/api/qos/decision` | Décision de l'équipe sur une proposition (`id`, `status` : `validée`, `rejetée` ou `null` pour annuler, `comment`) |
 | GET | `/api/energy` | Économie d'énergie : périodes de faible activité, propositions de veille et gain estimé |
 | POST | `/api/energy/decision` | Décision de l'équipe sur une proposition de veille (mêmes champs que `/api/qos/decision`) |
+| GET | `/api/security` | Sécurité : événements, incidents et réponses graduées proposées |
+| POST | `/api/security/upload` | Injection d'un journal de sécurité (`fileName`, `content`, `mode` : `replace` ou `append`) |
+| POST | `/api/security/decision` | Décision de l'équipe sur la réponse à un incident (mêmes champs que `/api/qos/decision`) |
 | GET | `/api/agents/presets` | Préréglages des 6 technologies radio |
 | GET | `/api/snmp/status` | État de la collecte SNMP (équipements, dernières valeurs, traps), sans aucun secret |
 | POST | `/api/snmp/start` | Démarre la collecte SNMP selon `config/snmp.json` |

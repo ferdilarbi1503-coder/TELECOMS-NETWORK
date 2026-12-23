@@ -23,6 +23,9 @@ import type {
   QosDecision,
   QosResponse,
   EnergyResponse,
+  SecurityEvent,
+  SecurityReport,
+  SecurityUploadResponse,
   FullPipelineResult,
   HealthResponse,
   SnmpStatusResponse,
@@ -57,6 +60,8 @@ import { runFailurePrediction } from './server/agents/failurePredictionAgent.js'
 import { runSupervisor } from './server/agents/supervisorAgent.js';
 import { runQosOptimizer } from './server/agents/qosOptimizer.js';
 import { runEnergySaving } from './server/agents/energySaving.js';
+import { runSecurityAnalysis } from './server/agents/securityAgent.js';
+import { parseSecurityLog, sampleSecurityLog, securityEventsFromAlarms } from './server/agents/securityLog.js';
 import { buildDashboard, buildMaintenanceWorkbook, type ReportState } from './server/reports/maintenanceReport.js';
 import {
   ExcelImportError,
@@ -151,6 +156,10 @@ let currentAlarms: AlarmEvent[] = initialDemoAlarms?.alarms ?? [];
 // Shown with the alarms wherever they appear while they are the derived demo alarms
 let alarmSourceNote: string | null = initialDemoAlarms ? DEMO_ALARMS_NOTE : null;
 let currentKpis: KpiSample[] = [];
+// Security events read from an injected log (the alarms and traps are read when analysed)
+let securityEvents: SecurityEvent[] = [];
+let securityLogSource: string | null = null;
+let securityLogSynthetic = false;
 
 /**
  * Replace the measurements; alarms, inventory and KPIs belong to the previous dataset unless given.
@@ -171,6 +180,12 @@ function replaceDataset(
   currentAlarms = scoped.alarms;
   alarmSourceNote = null;
   currentKpis = extras?.kpis ?? [];
+  // The demonstration security log belongs to the built-in sample only
+  if (securityLogSynthetic) {
+    securityEvents = [];
+    securityLogSource = null;
+    securityLogSynthetic = false;
+  }
   return scoped.warning ? [scoped.warning] : [];
 }
 
@@ -513,6 +528,13 @@ async function startServer() {
       return;
     }
     rawLogContentHint = content.slice(0, 4096);
+    // The same file may also carry security events (logins, configuration changes…)
+    const securityInLog = parseSecurityLog(content).events;
+    if (securityInLog.length > 0) {
+      securityEvents = securityInLog;
+      securityLogSource = rawFileName;
+      securityLogSynthetic = false;
+    }
     const detected = detectLogOrigin(content, rawFileName, parsed.format, rawLogEntries);
     agent1State = runLogTrainingAgent({
       entries: rawLogEntries,
@@ -770,8 +792,57 @@ async function startServer() {
     res.json(payload);
   });
 
-  // One decision store for QoS and energy proposals (their ids never collide)
-  app.post(['/api/qos/decision', '/api/energy/decision'], (req, res) => {
+  const securityReport = (horizon: number): SecurityReport =>
+    runSecurityAnalysis({
+      sourceName: agent1State.source_name,
+      events: [...securityEvents, ...securityEventsFromAlarms(radioAlarms())],
+      logSource: securityLogSource,
+      logSynthetic: securityLogSynthetic,
+      entries: rawLogEntries,
+      supervision: supervisionFor(horizon),
+      decisions: qosDecisions,
+    });
+
+  app.get('/api/security', (req, res) => {
+    res.json(securityReport(horizonOf(req.query.horizon_h)));
+  });
+
+  // Inject a security log (syslog RFC 3164 / 5424, ISO-dated lines, or CSV time / host / message)
+  app.post('/api/security/upload', (req, res) => {
+    const content = typeof req.body?.content === 'string' ? req.body.content : '';
+    const fileName = String(req.body?.fileName || 'journal.log').slice(0, 200);
+    const append = req.body?.mode === 'append';
+    if (!content.trim()) {
+      res.status(400).json({ error: 'Journal vide.' });
+      return;
+    }
+    if (content.length > 4_800_000) {
+      res.status(413).json({ error: 'Fichier trop volumineux (limite 4,5 Mo).' });
+      return;
+    }
+    const parsed = parseSecurityLog(content);
+    if (parsed.events.length === 0) {
+      res.status(400).json({
+        error: 'Aucun événement de sécurité reconnu (connexions, changements de configuration, redémarrages, accès au site, SNMP refusé).',
+        warnings: parsed.warnings,
+      });
+      return;
+    }
+    const keep = append && !securityLogSynthetic ? securityEvents : [];
+    securityEvents = [...keep, ...parsed.events].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+    securityLogSource = append && keep.length > 0 && securityLogSource ? `${securityLogSource} + ${fileName}` : fileName;
+    securityLogSynthetic = false;
+    const payload: SecurityUploadResponse = {
+      accepted: parsed.events.length,
+      skipped: parsed.skipped,
+      log_source: securityLogSource,
+      warnings: parsed.warnings,
+    };
+    res.json(payload);
+  });
+
+  // One decision store for QoS, energy and security proposals (their ids never collide)
+  app.post(['/api/qos/decision', '/api/energy/decision', '/api/security/decision'], (req, res) => {
     const id = typeof req.body?.id === 'string' ? req.body.id.trim().slice(0, 300) : '';
     const status = req.body?.status;
     const comment = typeof req.body?.comment === 'string' ? req.body.comment.trim().slice(0, 500) : '';
@@ -1139,6 +1210,9 @@ async function startServer() {
       });
     } else if (body?.useSample) {
       replaceDataset(generateSampleEquipmentLogs(42, 48));
+      securityEvents = parseSecurityLog(sampleSecurityLog(rawLogEntries[rawLogEntries.length - 1].timestamp)).events;
+      securityLogSource = 'journal_securite_demo.log (généré)';
+      securityLogSynthetic = true;
       agent1State = runLogTrainingAgent({
         entries: rawLogEntries,
         sourceName: 'sample_telecom_logs_radio.csv (jeu intégré)',

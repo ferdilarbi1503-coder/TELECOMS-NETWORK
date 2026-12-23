@@ -10,6 +10,7 @@ import {
   SlidersHorizontal,
   ScrollText,
   ShieldAlert,
+  ShieldCheck,
   TrendingUp,
   Upload,
   type LucideIcon,
@@ -34,6 +35,7 @@ import { FinalReportModal } from './components/FinalReportModal';
 import { SupervisionView, TopInterventions } from './components/SupervisionView';
 import { QosView } from './components/QosView';
 import { EnergyView } from './components/EnergyView';
+import { SecurityView } from './components/SecurityView';
 import { EquipmentLogsModal } from './components/EquipmentLogsModal';
 import { stripBom, validateCsvClient } from './utils/csvValidation';
 import {
@@ -43,13 +45,14 @@ import {
   postExcelUpload,
 } from './utils/excelUpload';
 
-type TabId = 'overview' | 'supervision' | 'qos' | 'energy' | 'agent1' | 'agent2' | 'agent3' | 'prediction';
+type TabId = 'overview' | 'supervision' | 'qos' | 'energy' | 'security' | 'agent1' | 'agent2' | 'agent3' | 'prediction';
 
 const NAV_ITEMS: { id: TabId; label: string; icon: LucideIcon }[] = [
   { id: 'overview', label: 'Tableau de bord', icon: LayoutDashboard },
   { id: 'supervision', label: 'Superviseur', icon: Radar },
   { id: 'qos', label: 'Optimisation QoS', icon: SlidersHorizontal },
   { id: 'energy', label: 'Énergie', icon: Leaf },
+  { id: 'security', label: 'Sécurité', icon: ShieldCheck },
   { id: 'agent1', label: 'Équipements & mesures', icon: RadioTower },
   { id: 'agent2', label: 'Bilan de liaison', icon: Antenna },
   { id: 'agent3', label: 'Anomalies & alertes', icon: ShieldAlert },
@@ -516,6 +519,8 @@ export default function App() {
         {pipeline && activeTab === 'qos' && <QosView refreshKey={supervisionKey} />}
 
         {pipeline && activeTab === 'energy' && <EnergyView refreshKey={supervisionKey} />}
+
+        {pipeline && activeTab === 'security' && <SecurityView refreshKey={supervisionKey} />}
 
         {pipeline && activeTab === 'agent1' && (
           <Agent1LogsView

@@ -984,6 +984,96 @@ export interface EnergyResponse {
   nodes: EnergyNode[];
 }
 
+// ===========================================================================
+// Security: intrusions, suspicious behaviour, jamming, graduated responses
+// ===========================================================================
+
+export type SecurityEventKind =
+  | 'auth_failure'
+  | 'auth_success'
+  | 'snmp_auth_failure'
+  | 'config_change'
+  | 'restart'
+  | 'physical_intrusion';
+
+export interface SecurityEvent {
+  timestamp: string;
+  node_id: string;
+  kind: SecurityEventKind;
+  source_ip: string | null;
+  user: string | null;
+  /** A configuration change that touches radio parameters (power, frequency, tilt…). */
+  radio_parameter: boolean;
+  message: string;
+  origin: 'journal' | 'alarme' | 'trap SNMP';
+}
+
+export type SecurityCategory =
+  | 'compromission'
+  | 'force_brute'
+  | 'echecs_auth'
+  | 'snmp_auth'
+  | 'changement_config'
+  | 'redemarrages'
+  | 'intrusion_physique'
+  | 'brouillage_volontaire';
+
+export interface SecurityResponse {
+  /** 1 surveiller, 2 vérifier, 3 contenir, 4 isoler et escalader. */
+  level: 1 | 2 | 3 | 4;
+  label: 'Surveiller' | 'Vérifier' | 'Contenir' | 'Isoler et escalader';
+  actions: string[];
+  team: string;
+  /** Effect on the radio service if the actions are applied. */
+  service_impact: string;
+}
+
+export interface SecurityIncident {
+  /** Stable while the incident is unchanged: category, nodes and first event. */
+  id: string;
+  category: SecurityCategory;
+  title: string;
+  nodes: string[];
+  severity: 'critique' | 'élevée' | 'moyenne' | 'faible';
+  confidence: 'élevée' | 'moyenne' | 'faible';
+  first_seen: string;
+  last_seen: string;
+  event_count: number;
+  evidence: string[];
+  response: SecurityResponse;
+  decision: QosDecision | null;
+}
+
+export interface SecurityReport {
+  generated_at: string;
+  source_name: string;
+  /** Where the events come from, and whether they are synthetic. */
+  log_source: string | null;
+  log_synthetic: boolean;
+  counts: {
+    events: number;
+    incidents: number;
+    critique: number;
+    elevee: number;
+    moyenne: number;
+    faible: number;
+    by_kind: Record<SecurityEventKind, number>;
+    validated: number;
+    rejected: number;
+  };
+  incidents: SecurityIncident[];
+  /** Most recent events first (at most 300). */
+  events: SecurityEvent[];
+  notes: string[];
+}
+
+export interface SecurityUploadResponse {
+  accepted: number;
+  skipped: number;
+  log_source: string;
+  warnings: string[];
+}
+
 export interface QosResponse {
   generated_at: string;
   source_name: string;

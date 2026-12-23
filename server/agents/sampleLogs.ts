@@ -19,7 +19,8 @@ export interface SampleProfile {
     | 'tx_degradation'
     | 'interference'
     | 'congestion'
-    | 'low_traffic';
+    | 'low_traffic'
+    | 'jamming';
 }
 
 export const DEFAULT_SAMPLE_PROFILES: SampleProfile[] = [
@@ -40,6 +41,8 @@ export const DEFAULT_SAMPLE_PROFILES: SampleProfile[] = [
   // Low traffic: a capacity carrier next to ENB-4G-01, and an isolated rural 5G cell
   { node_id: 'ENB-4G-02', site: [33.5957, -7.6180], tech_type: 'lte_1800', distance_km: 0.8, frequency_ghz: 1.8, bandwidth_mhz: 20, tx_power_dbm: 46, modulation: 16, scenario: 'low_traffic' },
   { node_id: 'GNB-5G-05', site: [33.2600, -7.5800], tech_type: 'nr_5g_3500', distance_km: 0.3, frequency_ghz: 3.5, bandwidth_mhz: 100, tx_power_dbm: 43, modulation: 16, scenario: 'low_traffic' },
+  // A jammer switched on near the cell: sudden SNR collapse, received level unchanged
+  { node_id: 'ENB-4G-03', site: [34.0105, -6.8352], tech_type: 'lte_1800', distance_km: 0.8, frequency_ghz: 1.8, bandwidth_mhz: 20, tx_power_dbm: 46, modulation: 16, scenario: 'jamming' },
 ];
 
 export function generateSampleEquipmentLogs(seed = 42, stepsPerNode = 48): EquipmentLogEntry[] {
@@ -101,6 +104,12 @@ export function generateSampleEquipmentLogs(seed = 42, stepsPerNode = 48): Equip
         snr -= 1.8 + 2.6 * progress;
         ber = 8e-6 * Math.pow(10, 0.4 * progress);
         latency += 3.2 * progress;
+      } else if (profile.scenario === 'jamming') {
+        if (t >= 34) {
+          snr -= 12;
+          ber = 2e-4;
+          latency += 4;
+        }
       } else if (profile.scenario === 'low_traffic') {
         // Few users: the cell carries a small share of its capacity
         loadRatio = (profile.tech_type === 'lte_1800' ? 0.04 : 0.12) + 0.02 * Math.sin((t / 12) * Math.PI) + rng.normal(0, 0.008);
