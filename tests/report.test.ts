@@ -1,10 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
-import type { Agent3Result, AlarmEvent, AlarmSeverity } from '../shared/types.js';
+import type { Agent3Result, AlarmEvent, AlarmSeverity, QosDecision } from '../shared/types.js';
 import { runFailurePrediction } from '../server/agents/failurePredictionAgent.js';
 import { alarmTimeline, buildDashboard, buildMaintenanceWorkbook, type ReportState } from '../server/reports/maintenanceReport.js';
-import { DEFAULT_ANOMALY_THRESHOLDS } from '../server/agents/anomalyDetectionAgent.js';
+import { DEFAULT_ANOMALY_THRESHOLDS, runAnomalyDetectionAgent } from '../server/agents/anomalyDetectionAgent.js';
+import { generateSampleEquipmentLogs } from '../server/agents/sampleLogs.js';
+import { runLogTrainingAgent } from '../server/agents/logTrainingAgent.js';
+import { runTheoreticalSimAgent, TECH_PRESETS } from '../server/agents/theoreticalSimAgent.js';
+import { runSupervisor } from '../server/agents/supervisorAgent.js';
+import { runQosOptimizer } from '../server/agents/qosOptimizer.js';
+import { runEnergySaving } from '../server/agents/energySaving.js';
+import { runSecurityAnalysis } from '../server/agents/securityAgent.js';
+import { parseSecurityLog, sampleSecurityLog } from '../server/agents/securityLog.js';
 
 let seq = 0;
 function alarm(node: string, iso: string, severity: AlarmSeverity, active = false, description = 'desc'): AlarmEvent {
@@ -114,4 +122,65 @@ test('maintenance workbook: 5 sheets, every alarm, text never turned into a form
 
   const summary = XLSX.utils.sheet_to_json<string[]>(wb.Sheets['Synthèse'], { header: 1 });
   assert.ok(summary.some((r) => r[0] === 'Alarmes actives' && Number(r[1]) === 1));
+});
+
+test('full report: QoS, energy and security sheets with the team decisions', () => {
+  const entries = generateSampleEquipmentLogs();
+  const agent1 = runLogTrainingAgent({ entries, detectedFormat: 'sample' });
+  const a3 = runAnomalyDetectionAgent(agent1, runTheoreticalSimAgent(TECH_PRESETS.microwave_18ghz, agent1));
+  const supervision = runSupervisor({ sourceName: 'test', entries, agent1, agent3: a3, alarms: [], prediction: null, equipment: [] });
+  const events = parseSecurityLog(sampleSecurityLog(entries[entries.length - 1].timestamp)).events;
+  const decisions = new Map<string, QosDecision>();
+  const run = () => ({
+    qos: runQosOptimizer({ sourceName: 'test', entries, supervision, thresholds: a3.thresholds_used, decisions }),
+    energy: runEnergySaving({ sourceName: 'test', entries, supervision, decisions }),
+    security: runSecurityAnalysis({ sourceName: 'test', events, logSource: 'demo.log', logSynthetic: true, entries, supervision, decisions }),
+  });
+
+  const first = run();
+  const incident = first.security.incidents[0];
+  const sleep = first.energy.nodes.find((n) => n.action)?.action;
+  assert.ok(incident && sleep);
+  decisions.set(incident.id, { status: 'validée', at: '2026-12-23T08:00:00.000Z', comment: 'compte désactivé' });
+  decisions.set(sleep.id, { status: 'rejetée', at: '2026-12-23T08:05:00.000Z', comment: 'site en travaux' });
+  const r = run();
+
+  const wb = XLSX.read(buildMaintenanceWorkbook({ ...state([]), agent3: a3, ...r }), { type: 'buffer' });
+  assert.deepEqual(wb.SheetNames, [
+    'Synthèse',
+    'Équipements',
+    'Actions préventives',
+    'Alarmes',
+    'Prédiction de pannes',
+    'Optimisation QoS',
+    'Énergie',
+    'Sécurité',
+  ]);
+
+  const qos = XLSX.utils.sheet_to_json<Record<string, string>>(wb.Sheets['Optimisation QoS']);
+  assert.equal(qos.length, r.qos.counts.recommendations);
+  assert.ok(qos.every((row) => row['Décision de l’équipe'] === 'en attente'));
+
+  const energy = XLSX.utils.sheet_to_json<Record<string, string>>(wb.Sheets['Énergie']);
+  const rejected = energy.find((row) => row['Équipement'] === sleep.node_id);
+  assert.equal(rejected?.['Décision de l’équipe'], 'rejetée');
+  assert.equal(rejected?.['Commentaire'], 'site en travaux');
+  assert.equal(rejected?.['Date de la décision'], '2026-12-23 08:05 UTC');
+
+  const sec = XLSX.utils.sheet_to_json<Record<string, string>>(wb.Sheets['Sécurité']);
+  const first_row = sec[0];
+  assert.equal(first_row['Incident'], incident.title);
+  assert.equal(first_row['Décision de l’équipe'], 'validée');
+  assert.match(first_row['Réponse proposée'], /^Niveau 4 · Isoler et escalader$/);
+  assert.match(first_row['Actions'], /^1\. /);
+
+  const summary = XLSX.utils.sheet_to_json<string[]>(wb.Sheets['Synthèse'], { header: 1 });
+  const line = (label: string) => summary.find((row) => row[0] === label);
+  assert.match(String(line('Sécurité')?.[1]), new RegExp(`^${r.security.counts.incidents} incident`));
+  assert.match(String(line('  Journal de sécurité')?.[1]), /démonstration, généré/);
+  assert.ok(summary.some((row) => row[0] === '  Décisions de l’équipe' && row[1] === '0 validée(s) / 1 rejetée(s)'), 'energy');
+  assert.ok(summary.some((row) => row[0] === '  Décisions de l’équipe' && row[1] === '1 validée(s) / 0 rejetée(s)'), 'security');
+
+  // Without these results (dashboard), the workbook keeps its 5 sheets
+  assert.equal(XLSX.read(buildMaintenanceWorkbook(state([])), { type: 'buffer' }).SheetNames.length, 5);
 });

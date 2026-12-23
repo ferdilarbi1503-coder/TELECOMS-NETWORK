@@ -901,14 +901,16 @@ async function startServer() {
     res.json(qosFor(horizonOf(req.query.horizon_h)));
   });
 
-  app.get('/api/energy', (req, res) => {
-    const payload: EnergyResponse = runEnergySaving({
+  const energyFor = (horizon: number): EnergyResponse =>
+    runEnergySaving({
       sourceName: agent1State.source_name,
       entries: rawLogEntries,
-      supervision: supervisionFor(horizonOf(req.query.horizon_h)),
+      supervision: supervisionFor(horizon),
       decisions: qosDecisions,
     });
-    res.json(payload);
+
+  app.get('/api/energy', (req, res) => {
+    res.json(energyFor(horizonOf(req.query.horizon_h)));
   });
 
   const securityReport = (horizon: number): SecurityReport =>
@@ -993,6 +995,14 @@ async function startServer() {
     alarmSourceNote,
   });
 
+  // The Excel report also carries the optimisation, energy and security results with the team's decisions
+  const fullReportState = (horizon: number): ReportState => ({
+    ...reportState(horizon),
+    qos: qosFor(horizon),
+    energy: energyFor(horizon),
+    security: securityReport(horizon),
+  });
+
   app.get('/api/dashboard', (req, res) => {
     const payload: DashboardResponse = buildDashboard(reportState(horizonOf(req.query.horizon_h)));
     res.json(payload);
@@ -1000,7 +1010,7 @@ async function startServer() {
 
   app.get('/api/report/maintenance.xlsx', (req, res) => {
     const horizon = horizonOf(req.query.horizon_h);
-    const buffer = buildMaintenanceWorkbook(reportState(horizon));
+    const buffer = buildMaintenanceWorkbook(fullReportState(horizon));
     const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="rapport_maintenance_${stamp}.xlsx"`);

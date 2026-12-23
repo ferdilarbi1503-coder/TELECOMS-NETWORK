@@ -460,7 +460,7 @@ export function FinalReportModal({
             <a
               href="/api/report/maintenance.xlsx"
               download
-              title="Classeur Excel : synthèse, équipements, actions préventives, alarmes, prédiction de pannes"
+              title="Classeur Excel : synthèse, équipements, actions préventives, alarmes, prédiction de pannes, optimisation QoS, énergie et sécurité avec les décisions de l’équipe"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 cursor-pointer"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />

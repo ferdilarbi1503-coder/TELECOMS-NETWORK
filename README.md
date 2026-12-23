@@ -279,15 +279,20 @@ Le modèle ne voit que les alarmes, ni les mesures radio ni les KPI. Une panne q
 - les équipements les plus en alarme ;
 - les six interventions les plus prioritaires du superviseur radio.
 
-**Rapport.** Le bouton « Rapport » ajoute une section « Alarmes et prédiction de pannes », imprimable en PDF par le navigateur. Son bouton **Export Excel** télécharge un classeur de 5 onglets :
+**Rapport.** Le bouton « Rapport » ajoute une section « Alarmes et prédiction de pannes », imprimable en PDF par le navigateur. Son bouton **Export Excel** (`GET /api/report/maintenance.xlsx`) télécharge un classeur de 8 onglets :
 
 | Onglet | Contenu |
 |---|---|
-| Synthèse | Chiffres clés : équipements, alarmes par sévérité et leur origine, état des liaisons mesurées, risque de panne et scores du modèle |
+| Synthèse | Chiffres clés : équipements, alarmes par sévérité et leur origine, état des liaisons mesurées, risque de panne et scores du modèle, propositions QoS et énergie, incidents de sécurité, décisions de l'équipe |
 | Équipements | Une ligne par équipement : constructeur, modèle, technologie, état des mesures (agent 3), risque de panne et son facteur principal, alarmes |
 | Actions préventives | Inspections pour les équipements à risque de panne élevé, puis actions de l'agent 3, de la plus urgente à la moins urgente |
 | Alarmes | Toutes les alarmes, de la plus récente à la plus ancienne |
 | Prédiction de pannes | Méthode, période d'entraînement et de test, scores comparés à la règle naïve, poids du modèle, remarques |
+| Optimisation QoS | Une ligne par proposition : levier, objectif, valeur actuelle et proposée, gain attendu, précaution, preuves |
+| Énergie | Une ligne par équipement : charge, proposition de veille et économie estimée, ou la raison de l'absence de proposition |
+| Sécurité | Une ligne par incident : gravité, période, réponse graduée et ses actions, effet sur le service, preuves |
+
+Les onglets QoS, Énergie et Sécurité indiquent pour chaque proposition la décision de l'équipe (« validée », « rejetée » ou « en attente »), avec sa date et son commentaire. Le classeur garde ainsi la trace de ce qui a été décidé. Les décisions sont gardées en mémoire par le serveur : elles disparaissent au redémarrage.
 
 Les textes venant des fichiers importés sont écrits comme du texte et jamais comme des formules Excel.
 
@@ -403,7 +408,7 @@ Les niveaux de réponse sont gradués : 1 surveiller, 2 vérifier, 3 contenir, 4
 | GET | `/api/equipment` | Équipements détectés, avec les indices et le niveau de confiance |
 | GET | `/api/alarms` | Alarmes des équipements radio (`node_id`, `active=1`, `limit`) ; `source_note` indique des alarmes dérivées |
 | GET | `/api/dashboard` | Données du tableau de bord (alarmes par sévérité et dans le temps, équipements, risque de panne ; `horizon_h`, défaut 6) |
-| GET | `/api/report/maintenance.xlsx` | Rapport de maintenance préventive en Excel (`horizon_h`, défaut 6) |
+| GET | `/api/report/maintenance.xlsx` | Rapport Excel : maintenance préventive, optimisation QoS, énergie et sécurité avec les décisions de l'équipe (`horizon_h`, défaut 6) |
 | GET | `/api/prediction` | Risque de panne par équipement, évaluation et poids du modèle (`horizon_h`, 1 à 72, défaut 6) |
 | GET | `/api/supervision` | Superviseur radio : dégradations, congestion, brouillage, causes probables, actions proposées et priorités (`horizon_h` du risque de panne, défaut 6) |
 | GET | `/api/qos` | Optimisation de la QoS : propositions de modulation, puissance, beamforming et ressources radio, avec leur décision |
