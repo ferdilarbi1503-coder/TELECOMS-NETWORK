@@ -5,6 +5,8 @@ import type { EquipmentLogEntry } from '../shared/types.js';
 import { checkRxModel, predictRxChange, recentMisses, replayRx, rxFeatures, rxWidening, widenReplays, type RxSample } from '../server/agents/rxForecast.js';
 import { RX_FORECAST } from '../server/agents/rxForecastWeights.js';
 import { buildRxForecast, rxLevelState } from '../server/agents/rxForecastReport.js';
+import { buildFadeRisk, fadeRisk, gather, messageOf, type NetworkLevels } from '../server/agents/fadeRisk.js';
+import { FADE_GNN } from '../server/agents/fadeRiskWeights.js';
 import { parseEquipmentLogContent, runLogTrainingAgent } from '../server/agents/logTrainingAgent.js';
 import { runTheoreticalSimAgent, TECH_PRESETS } from '../server/agents/theoreticalSimAgent.js';
 import { DEFAULT_ANOMALY_THRESHOLDS, runAnomalyDetectionAgent } from '../server/agents/anomalyDetectionAgent.js';
@@ -195,4 +197,54 @@ test('Verdicts use the usual level of each link, never the preset power or sensi
   assert.equal(m.series[0].points.length, 289, 'last 24 h');
   assert.deepEqual(m.series[0].limits.map((l) => l.value), [-80, -90, -90]);
   assert.deepEqual(buildMeasurements('unknown', entries, a1, DEFAULT_ANOMALY_THRESHOLDS).series, []);
+});
+
+const network = JSON.parse(fs.readFileSync('data/openrainer_lepida_network.json', 'utf8')) as NetworkLevels;
+const realEntries = () => parseEquipmentLogContent(fs.readFileSync('data/openrainer_lepida_fh_real.csv', 'utf8'), 'openrainer.csv').entries;
+
+test('Signal-drop risk: real neighbours beat every reference on the held-out days', () => {
+  for (const h of FADE_GNN.horizons) {
+    for (const ref of [h.alone, h.network, h.random]) assert.ok(h.gnn.test.ap > ref.test.ap, `${h.minutes} min`);
+  }
+});
+
+test('Signal-drop risk: falling neighbours raise it, and it stays between the learnt horizons', () => {
+  const calm = [0, 0, 0, 0, 0.2];
+  const quiet = fadeRisk([...calm, 0, 0, 0.2, 0, 0, 0.2], 60).risk;
+  const storm = fadeRisk([...calm, 0.6, -6, 2, 0.4, -4, 1.5], 60).risk;
+  assert.ok(quiet < 0.02 && storm > quiet * 5, `${quiet} then ${storm}`);
+  const [a, m, b] = [30, 45, 60].map((min) => fadeRisk([...calm, 0.6, -6, 2, 0.4, -4, 1.5], min).risk);
+  near(m, (a + b) / 2);
+  // The message is a mean weighted by closeness
+  gather([{ w: 3, m: messageOf([-8, 0, 0, 0, 1]) }, { w: 1, m: messageOf([2, 0, 0, 0, 5]) }]).forEach((v, i) => near(v, [0.75, -6, 2][i]));
+});
+
+test('Signal-drop risk on the real network: neighbours added, no look ahead, checked against measurements', () => {
+  const entries = realEntries();
+  const at = Date.parse('2022-08-19T04:33:00Z');
+  const r = buildFadeRisk('x', entries, 60, network, at);
+  assert.equal(r.at, '2022-08-19T04:33:00.000Z');
+  assert.equal(r.network_added, 129);
+  assert.ok(r.links.filter((l) => l.loaded).length > 0);
+  assert.ok(r.links.every((l) => (l.risk_pct === null) === (l.state === 'en_baisse')));
+  assert.ok(r.links.every((l) => l.neighbours.every((n) => n.km <= 40 && n.node_id !== l.node_id)));
+  const c = r.checked!;
+  assert.ok(c.right / c.alerts > 1.5 * (c.drops / c.cases), 'alerts are right more often than chance');
+
+  // Same risks when everything after that time is unknown
+  const cut = buildFadeRisk('x', entries.filter((e) => Date.parse(e.timestamp) <= at), 60, network, at);
+  assert.deepEqual(cut.links.map((l) => [l.node_id, l.risk_pct]), r.links.map((l) => [l.node_id, l.risk_pct]));
+
+  // Horizons outside the learnt ones are brought back, and said so
+  assert.deepEqual([buildFadeRisk('x', entries, 1440, network).horizon_min, buildFadeRisk('x', entries, 5, network).horizon_min], [360, 15]);
+});
+
+test('Signal-drop risk: another operator gets no OpenRainER neighbour, and links without position are left out', () => {
+  const other = realEntries().map((e) => ({ ...e, node_id: e.node_id.replace('LEPIDA', 'AUTRE') }));
+  assert.equal(buildFadeRisk('x', other, 60, network).network_added, 0);
+  const lost = other.map((e) => ({ ...e, site_lat: undefined, site_lon: undefined }));
+  const r = buildFadeRisk('x', lost, 60, network);
+  assert.equal(r.links.length, 0);
+  assert.equal(r.without_position, 12);
+  assert.equal(r.at, null);
 });

@@ -26,7 +26,23 @@ const PAD = { l: 48, r: 48, t: 32, b: 68 };
 const KM_PER_DEG = 111.32;
 
 /** Links and sites at their real coordinates (no base map: nothing is fetched from outside). */
-export function NetworkMap({ nodes, selected, onSelect }: { nodes: MapNode[]; selected: string | null; onSelect: (id: string) => void }) {
+export function NetworkMap({
+  nodes,
+  selected,
+  onSelect,
+  words = { normal: 'Normal', risk: 'À risque', critique: 'Critique' },
+  near,
+  dense = false,
+}: {
+  nodes: MapNode[];
+  selected: string | null;
+  onSelect: (id: string) => void;
+  words?: Record<HealthLevel, string>;
+  /** Links drawn thicker, such as the neighbours of the selected one. */
+  near?: Set<string>;
+  /** Many links: smaller marks, names on the worst state only. */
+  dense?: boolean;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(720);
   const [hover, setHover] = useState<string | null>(null);
@@ -65,9 +81,10 @@ export function NetworkMap({ nodes, selected, onSelect }: { nodes: MapNode[]; se
     const taken = shapes.flatMap((s) => [s.a, s.b].map(([x, y]) => ({ x: x - 5, y: y - 5, w: 10, h: 10 })));
     const labels = new Map<string, [number, number]>();
     for (const s of [...shapes].sort((p, q) => rank[p.n.status] - rank[q.n.status])) {
+      if (dense && s.n.status !== 'critique') continue;
       const w = s.text.length * 7.6 + 4;
       // Outside the halo of a link in alert
-      const halo = s.n.status === 'normal' ? 0 : 20;
+      const halo = s.n.status === 'normal' ? 0 : dense ? 9 : 20;
       const right = Math.max(s.a[0], s.b[0], s.m[0] + halo);
       const left = Math.min(s.a[0], s.b[0], s.m[0] - halo);
       const top = Math.min(s.a[1], s.b[1], s.m[1] - halo);
@@ -107,7 +124,7 @@ export function NetworkMap({ nodes, selected, onSelect }: { nodes: MapNode[]; se
       km,
       kmPx: km * scale,
     };
-  }, [nodes, width, height]);
+  }, [nodes, width, height, dense]);
 
   const hovered = view?.shapes.find((s) => s.n.id === hover);
   return (
@@ -139,7 +156,7 @@ export function NetworkMap({ nodes, selected, onSelect }: { nodes: MapNode[]; se
                   key={n.id}
                   role="button"
                   tabIndex={0}
-                  aria-label={`${n.id}, ${{ normal: 'normal', risk: 'à risque', critique: 'critique' }[n.status]}`}
+                  aria-label={`${n.id}, ${words[n.status].toLowerCase()}`}
                   aria-pressed={n.id === selected}
                   className="cursor-pointer outline-none focus-visible:[&>circle:last-of-type]:stroke-white"
                   onClick={() => onSelect(n.id)}
@@ -152,15 +169,15 @@ export function NetworkMap({ nodes, selected, onSelect }: { nodes: MapNode[]; se
                   onMouseEnter={() => setHover(n.id)}
                   onMouseLeave={() => setHover(null)}
                 >
-                  <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke="transparent" strokeWidth="22" strokeLinecap="round" />
-                  {n.status !== 'normal' && <circle cx={m[0]} cy={m[1]} r="19" fill={color} fillOpacity="0.16" />}
-                  {n.status === 'critique' && (
+                  <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke="transparent" strokeWidth={dense ? 12 : 22} strokeLinecap="round" />
+                  {n.status !== 'normal' && !(dense && n.status === 'risk') && <circle cx={m[0]} cy={m[1]} r={dense ? 9 : 19} fill={color} fillOpacity={dense ? 0.28 : 0.16} />}
+                  {n.status === 'critique' && !dense && (
                     <circle cx={m[0]} cy={m[1]} r="19" fill="none" stroke={color} strokeWidth="1.5" className="motion-safe:animate-ping [transform-box:fill-box] origin-center" style={{ animationDuration: '2.6s' }} />
                   )}
-                  {on && <circle cx={m[0]} cy={m[1]} r="24" fill="none" stroke="#fff" strokeWidth="1.5" />}
-                  <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={color} strokeWidth={on ? 4 : 3} strokeLinecap="round" />
+                  {on && <circle cx={m[0]} cy={m[1]} r={dense ? 13 : 24} fill="none" stroke="#fff" strokeWidth="1.5" />}
+                  <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={color} strokeWidth={on || near?.has(n.id) ? 4 : dense ? 1.75 : 3} strokeOpacity={!near || on || near.has(n.id) || n.status === 'critique' ? 1 : 0.55} strokeLinecap="round" />
                   {(n.peer ? [a, b] : [a]).map((p, i) => (
-                    <circle key={i} cx={p[0]} cy={p[1]} r="3.5" fill="#fff" stroke={color} strokeWidth="2" />
+                    <circle key={i} cx={p[0]} cy={p[1]} r={dense ? 1.75 : 3.5} fill="#fff" stroke={color} strokeWidth={dense ? 1 : 2} />
                   ))}
                   {label && (
                     <text x={label[0]} y={label[1] + 11.5} className="font-mono text-[12px] font-semibold" fill="#fff" fillOpacity={on || n.status !== 'normal' ? 1 : 0.75}>
@@ -183,7 +200,7 @@ export function NetworkMap({ nodes, selected, onSelect }: { nodes: MapNode[]; se
             >
               <div className="font-mono font-semibold">{hovered.n.id}</div>
               <div className="text-slate-600">
-                {{ normal: '● Normal', risk: '▲ À risque', critique: '■ Critique' }[hovered.n.status]}
+                {GLYPH[hovered.n.status]} {words[hovered.n.status]}
                 {hovered.n.rx !== null && <> · Rx <span className="font-mono">{fr(hovered.n.rx)} dBm</span></>}
               </div>
             </div>

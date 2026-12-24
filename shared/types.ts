@@ -252,6 +252,69 @@ export interface RxForecastResponse {
   } | null;
 }
 
+/** « alerte »: risk over the threshold; « en_baisse »: the level has already left its nominal value. */
+export type FadeRiskState = 'calme' | 'alerte' | 'en_baisse';
+
+export interface FadeRiskLink {
+  node_id: string;
+  /** False for the other links of the same network, used as neighbours only. */
+  loaded: boolean;
+  site: [lat: number, lon: number];
+  peer: [lat: number, lon: number] | null;
+  rx_dbm: number;
+  /** dB under the nominal level (median of the last 6 h). */
+  below_db: number;
+  state: FadeRiskState;
+  /** Null when the level is already falling: the model is learnt on calm links. */
+  risk_pct: number | null;
+  /** Same link, if its neighbours and the network were calm. */
+  risk_if_calm_around_pct: number | null;
+  /** Closest first. */
+  neighbours: { node_id: string; km: number; below_db: number; fading: boolean }[];
+  /** Lowest level then measured within the horizon; null while it is still to come. */
+  measured_after: { change_db: number; fell: boolean } | null;
+}
+
+export interface FadeRiskMetrics {
+  auc: number;
+  /** Right alerts when the setting finds 30 % of the drops. */
+  precision_at_30_pct: number;
+  /** At the alert threshold used by the application. */
+  precision_pct: number;
+  recall_pct: number;
+}
+
+/** Test days, for the graph and its references: network without neighbours, neighbours at random, link alone. */
+export interface FadeRiskScore {
+  minutes: number;
+  rate_pct: number;
+  gnn: FadeRiskMetrics;
+  network: FadeRiskMetrics;
+  random: FadeRiskMetrics;
+  alone: FadeRiskMetrics;
+  storm: { gnn: number; alone: number };
+}
+
+/** GET /api/fade-risk: risk that calm microwave links lose signal, from the links around them. */
+export interface FadeRiskResponse {
+  source_name: string;
+  asked_min: number;
+  /** Horizon used: the asked one, kept within the learnt ones. */
+  horizon_min: number;
+  limits_min: [number, number];
+  /** Time shown; null when nothing can be computed. */
+  at: string | null;
+  model: { source: string; radius_km: number; drop_db: number; fade_db: number };
+  threshold_pct: number;
+  network_added: number;
+  without_position: number;
+  links: FadeRiskLink[];
+  /** Every 5 min: alerts given, and drops then measured within the horizon. */
+  past: { t: string; alerts: number; right: number; drops: number; checked: number; verified: boolean }[];
+  checked: { alerts: number; right: number; drops: number; cases: number } | null;
+  scores: FadeRiskScore[];
+}
+
 export interface TheoreticalParams {
   tech_preset: TechPresetId;
   frequency_ghz: number;

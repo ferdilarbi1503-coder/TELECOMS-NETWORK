@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Antenna,
+  CloudRain,
   Database,
   FileText,
   LayoutDashboard,
@@ -34,6 +35,7 @@ import { dateTime } from './utils/labels';
 import { Agent2TheoreticalView } from './components/Agent2TheoreticalView';
 import { Agent3AnomaliesView } from './components/Agent3AnomaliesView';
 import { DashboardView } from './components/DashboardView';
+import { FadeRiskView } from './components/FadeRiskView';
 import { ForecastView } from './components/ForecastView';
 import { FailurePredictionView } from './components/FailurePredictionView';
 import { FinalReportModal } from './components/FinalReportModal';
@@ -50,7 +52,7 @@ import {
   postExcelUpload,
 } from './utils/excelUpload';
 
-type TabId = 'overview' | 'supervision' | 'energy' | 'security' | 'equipment' | 'agent2' | 'sources' | 'agent3' | 'forecast' | 'prediction';
+type TabId = 'overview' | 'supervision' | 'energy' | 'security' | 'equipment' | 'agent2' | 'sources' | 'agent3' | 'forecast' | 'fade' | 'prediction';
 
 interface NavItem {
   id: TabId;
@@ -77,6 +79,7 @@ const NAV_ITEMS: (NavItem & { views?: NavItem[] })[] = [
     icon: LineChart,
     views: [
       { id: 'forecast', label: 'Niveau reçu (Rx)', icon: LineChart },
+      { id: 'fade', label: 'Risque de chute', icon: CloudRain },
       { id: 'prediction', label: 'Pannes', icon: TrendingUp },
     ],
   },
@@ -661,6 +664,8 @@ export default function App() {
         )}
 
         {pipeline && activeTab === 'forecast' && <ForecastView refreshKey={supervisionKey} agent1={pipeline.agent1} initialNode={forecastNode} />}
+
+        {pipeline && activeTab === 'fade' && <FadeRiskView refreshKey={supervisionKey} />}
 
         {pipeline && activeTab === 'prediction' && (
           <FailurePredictionView

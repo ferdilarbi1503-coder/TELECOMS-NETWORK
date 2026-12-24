@@ -286,6 +286,40 @@ Au-delà de quelques heures, la prédiction se rapproche du niveau habituel de l
 
 Pour refaire l'apprentissage : `python -I scripts/train_rx_forecast.py <CML_202208….nc.gz> server/agents/rxForecastWeights.ts`.
 
+### Risque de chute du signal (GNN)
+
+La vue « Risque de chute » de l'onglet « Prédiction » répond à une question : quelle liaison calme va perdre au moins 5 dB dans la durée choisie ([server/agents/fadeRisk.ts](server/agents/fadeRisk.ts)) ? La pluie se déplace : quand elle touche une liaison, ses voisines sont souvent les suivantes.
+
+**Méthode.** Un réseau de neurones sur graphe (GNN) à une couche :
+- **Nœud :** une liaison. **Arête :** deux liaisons dont les milieux sont à moins de 40 km.
+- **Messages :** chaque liaison reçoit la moyenne de ses voisines, les plus proches comptant davantage (poids 1 / (1 + km)), et celle du réseau entier. Un message contient trois grandeurs : part de liaisons en baisse d'au moins 3 dB, niveau sous le nominal, agitation.
+- **Sortie :** ces messages et les cinq grandeurs de la liaison (les mêmes que pour la prévision Rx) passent dans une couche cachée de 16 neurones, qui donne une probabilité.
+
+**Données.** Les étiquettes sont de vraies chutes mesurées en août 2022, avec les mêmes jours d'apprentissage, de validation et de test que la prévision Rx. Un modèle par durée, de 15 min à 6 h ; entre deux durées, le risque est interpolé. À 5 min et à 12 h, les voisines n'apportent rien : ces durées ne sont pas retenues.
+
+**Résultats sur les jours de test** (part d'alertes justes, au réglage qui détecte 30 % des chutes) :
+
+| Durée | Liaison seule | + réseau entier | + réseau et voisines au hasard | + réseau et vraies voisines |
+|---|---|---|---|---|
+| 15 min | 59 % | 58 % | 58 % | **58 %** |
+| 30 min | 54 % | 48 % | 48 % | **54 %** |
+| 1 h | 17 % | 28 % | 27 % | **40 %** |
+| 2 h | 10 % | 24 % | 25 % | **34 %** |
+| 3 h | 10 % | 23 % | 23 % | **27 %** |
+| 6 h | 15 % | 21 % | 21 % | **21 %** |
+
+À 1 h, 1,7 % des cas sont une chute ; l'AUC passe de 0,71 (liaison seule) à 0,89. Le réseau entier explique une bonne partie du gain d'AUC ; les vraies voisines rendent surtout les alertes plus justes, alors que des voisines tirées au hasard n'apportent rien.
+
+**Limites.**
+- La plupart des alertes restent fausses. Au seuil de l'application, à 1 h : 29 % d'alertes justes et 45 % des chutes annoncées.
+- Au-delà de 3 h, le gain dû aux voisines est faible. À 15 et 30 min, ce réglage ne montre pas de gain par rapport à la liaison seule ; il se voit sur la précision moyenne et l'AUC.
+- Une liaison déjà en baisse n'a pas de risque affiché : le modèle a appris sur des liaisons calmes.
+- Un seul mois, un seul opérateur, une seule bande de fréquences.
+
+**Liaisons voisines.** Pour le jeu de démonstration, les niveaux des autres liaisons du même réseau aux mêmes heures sont lus dans [data/openrainer_lepida_network.json](data/openrainer_lepida_network.json). Elles ne servent qu'à cette vue. Avec vos propres données, les voisines sont les liaisons chargées, à condition d'avoir leurs coordonnées.
+
+Pour refaire l'apprentissage : `python -I scripts/train_fade_gnn.py <CML_202208….nc.gz> server/agents/fadeRiskWeights.ts data/openrainer_lepida_network.json`.
+
 ### Prédiction de pannes
 
 La vue « Pannes » de l'onglet « Prédiction » estime, pour chaque équipement, la probabilité d'une **panne dans les H prochaines heures**. Une panne est définie comme au moins une alarme de sévérité majeure ou critique. L'horizon H suit la durée choisie en haut de la page (1 à 24 h, **1 h par défaut** ; jusqu'à 72 h par l'API). Un évanouissement radio (pluie, propagation) se forme et se résorbe en quelques heures : c'est l'échelle de temps où une alerte reste utile. Le modèle apprend à partir des alarmes importées (Excel, CSV) ou reçues par traps SNMP.
@@ -504,6 +538,7 @@ Une décision est liée à l'identifiant de la proposition, qui dépend de l'éq
 | POST | `/api/agents/theoretical` | Modifie les paramètres de la simulation théorique |
 | GET/POST | `/api/agents/thresholds` | Lit ou modifie les seuils de détection |
 | GET | `/api/equipment-logs/stream` | Flux SSE des journaux d'équipements |
+| GET | `/api/fade-risk` | Risque de chute du signal par liaison, avec ses voisines (`horizon_min`, `at` pour rejouer une heure passée) |
 | POST | `/api/agents/ai-brief` | Synthèse Gemini |
 | GET | `/health` | État des composants |
 
@@ -513,5 +548,5 @@ Copyright (c) 2026 FERDI larbi. Tous droits réservés : le code est visible pub
 
 Les jeux de données tiers ne sont pas concernés et restent sous licence CC BY 4.0 :
 
-- `data/openrainer_lepida_fh_real.csv` (Lepida S.c.p.A., OpenRainER-CML) ;
+- `data/openrainer_lepida_fh_real.csv` et `data/openrainer_lepida_network.json` (Lepida S.c.p.A., OpenRainER-CML) ;
 - `data/openrainer_lepida_alarms_2022-08.xlsx` : œuvre dérivée du même jeu. Les alarmes ont été calculées à partir des RSL mesurés par `scripts/derive_openrainer_alarms.py`. Ce ne sont pas des alarmes publiées par Lepida.

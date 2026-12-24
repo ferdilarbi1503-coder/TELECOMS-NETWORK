@@ -65,6 +65,7 @@ import { generateGeminiBrief, isGeminiConfigured } from './server/agents/geminiA
 import { runFailurePrediction } from './server/agents/failurePredictionAgent.js';
 import { failureHorizonH } from './shared/horizon.js';
 import { buildRxForecast } from './server/agents/rxForecastReport.js';
+import { buildFadeRisk, type NetworkLevels } from './server/agents/fadeRisk.js';
 import { runSupervisor } from './server/agents/supervisorAgent.js';
 import { runEnergySaving } from './server/agents/energySaving.js';
 import { runSecurityAnalysis } from './server/agents/securityAgent.js';
@@ -119,6 +120,25 @@ function loadEuropeanFhEntries(): {
     ],
     skippedRows: parsed.skippedRows,
   };
+}
+
+// Levels of the other links of that network over the same hours: neighbours for the signal-drop risk
+const NETWORK_LEVELS_PATH = path.resolve(
+  __dirname.endsWith('dist-server') ? path.resolve(__dirname, '..') : __dirname,
+  'data/openrainer_lepida_network.json'
+);
+let networkLevelsCache: NetworkLevels | null | undefined;
+
+function loadNetworkLevels(): NetworkLevels | null {
+  if (networkLevelsCache === undefined) {
+    networkLevelsCache = null;
+    try {
+      if (fs.existsSync(NETWORK_LEVELS_PATH)) networkLevelsCache = JSON.parse(fs.readFileSync(NETWORK_LEVELS_PATH, 'utf8')) as NetworkLevels;
+    } catch (err) {
+      console.warn(`[fade-risk] Liaisons voisines illisibles : ${(err as Error).message}`);
+    }
+  }
+  return networkLevelsCache;
 }
 
 // Alarms derived from the same links' measured RSL (August 2022), see scripts/derive_openrainer_alarms.py
@@ -895,6 +915,14 @@ async function startServer() {
         critique_db: activeThresholds.rx_delta_critique_db,
       })
     );
+  });
+
+  // Risk that a calm link loses signal, from the links around it; `at` replays a past time
+  app.get('/api/fade-risk', (req, res) => {
+    const asked = Number(req.query.horizon_min);
+    const horizon = req.query.horizon_min !== undefined && Number.isFinite(asked) ? asked : agent1State.horizon_minutes;
+    const at = typeof req.query.at === 'string' ? Date.parse(req.query.at) : NaN;
+    res.json(buildFadeRisk(agent1State.source_name, rawLogEntries, horizon, loadNetworkLevels(), Number.isFinite(at) ? at : undefined));
   });
 
   const supervisionFor = (horizon: number): SupervisionResponse => {
