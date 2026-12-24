@@ -252,8 +252,8 @@ export interface RxForecastResponse {
   } | null;
 }
 
-/** « alerte »: risk over the threshold; « en_baisse »: the level has already left its nominal value. */
-export type FadeRiskState = 'calme' | 'alerte' | 'en_baisse';
+/** « alerte »: risk over the threshold; « en_baisse »: the level has already left its nominal value; « coupee »: under the outage level. */
+export type FadeRiskState = 'calme' | 'alerte' | 'en_baisse' | 'coupee';
 
 export interface FadeRiskLink {
   node_id: string;
@@ -265,12 +265,12 @@ export interface FadeRiskLink {
   /** dB under the nominal level (median of the last 6 h). */
   below_db: number;
   state: FadeRiskState;
-  /** Null when the level is already falling: the model is learnt on calm links. */
+  /** Null when the level is already falling or lost: the model is learnt on calm links. */
   risk_pct: number | null;
   /** Same link, if its neighbours and the network were calm. */
   risk_if_calm_around_pct: number | null;
   /** Closest first. */
-  neighbours: { node_id: string; km: number; below_db: number; fading: boolean }[];
+  neighbours: { node_id: string; km: number; below_db: number; fading: boolean; cut: boolean }[];
   /** Lowest level then measured within the horizon; null while it is still to come. */
   measured_after: { change_db: number; fell: boolean } | null;
 }
@@ -310,7 +310,7 @@ export interface FadeRiskResponse {
   without_position: number;
   links: FadeRiskLink[];
   /** Every 5 min: alerts given, and drops then measured within the horizon. */
-  past: { t: string; alerts: number; right: number; drops: number; checked: number; verified: boolean }[];
+  past: { t: string; alerts: number; alerts_on_cut: number; right: number; drops: number; checked: number; verified: boolean }[];
   checked: { alerts: number; right: number; drops: number; cases: number } | null;
   scores: FadeRiskScore[];
 }

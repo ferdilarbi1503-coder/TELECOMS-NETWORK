@@ -226,7 +226,7 @@ test('Signal-drop risk on the real network: neighbours added, no look ahead, che
   assert.equal(r.at, '2022-08-19T04:33:00.000Z');
   assert.equal(r.network_added, 129);
   assert.ok(r.links.filter((l) => l.loaded).length > 0);
-  assert.ok(r.links.every((l) => (l.risk_pct === null) === (l.state === 'en_baisse')));
+  assert.ok(r.links.every((l) => (l.risk_pct === null) === (l.state === 'en_baisse' || l.state === 'coupee')));
   assert.ok(r.links.every((l) => l.neighbours.every((n) => n.km <= 40 && n.node_id !== l.node_id)));
   const c = r.checked!;
   assert.ok(c.right / c.alerts > 1.5 * (c.drops / c.cases), 'alerts are right more often than chance');
@@ -237,6 +237,17 @@ test('Signal-drop risk on the real network: neighbours added, no look ahead, che
 
   // Horizons outside the learnt ones are brought back, and said so
   assert.deepEqual([buildFadeRisk('x', entries, 1440, network).horizon_min, buildFadeRisk('x', entries, 5, network).horizon_min], [360, 15]);
+});
+
+test('Signal-drop risk: a link cut for hours is « coupee », never calm', () => {
+  const r = buildFadeRisk('x', realEntries(), 60, network);
+  const link = r.links.find((l) => l.node_id === 'FH-LEPIDA-70')!;
+  // Its 6 h median is the bottom too: nothing under the nominal level, yet no signal
+  assert.deepEqual([link.rx_dbm, link.below_db, link.state, link.risk_pct, link.measured_after], [-100, 0, 'coupee', null, null]);
+  assert.ok(r.links.every((l) => (l.state === 'coupee') === (l.rx_dbm <= -90)));
+  assert.ok(r.links.flatMap((l) => l.neighbours).some((n) => n.node_id === 'FH-LEPIDA-70' && n.cut));
+  const now = r.past[r.past.length - 1];
+  assert.equal(r.links.filter((l) => l.state === 'alerte').length, now.alerts - now.alerts_on_cut);
 });
 
 test('Signal-drop risk: another operator gets no OpenRainER neighbour, and links without position are left out', () => {

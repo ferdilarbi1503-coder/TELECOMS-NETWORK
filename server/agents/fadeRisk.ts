@@ -8,6 +8,7 @@ import { clampHorizon } from '../../shared/horizon.js';
 import { inferTechFromNodeId } from './logTrainingAgent.js';
 import { rxFeatures, rxSamples, type RxSample } from './rxForecast.js';
 import { haversineKm, positionOf } from './supervisorAgent.js';
+import { rxFloorDbm } from './theoreticalSimAgent.js';
 import { FADE_GNN } from './fadeRiskWeights.js';
 
 /**
@@ -60,6 +61,8 @@ interface Node {
   site: [number, number];
   peer: [number, number] | null;
   samples: RxSample[];
+  /** Outage level (dBm). */
+  floor: number;
 }
 
 /** What a link sends to the others: is it fading, how far under nominal, how agitated. */
@@ -112,6 +115,7 @@ function buildGraph(entries: EquipmentLogEntry[], network: NetworkLevels | null)
       site: [placed.site_lat!, placed.site_lon!],
       peer: placed.peer_lat !== undefined && placed.peer_lon !== undefined ? [placed.peer_lat, placed.peer_lon] : null,
       samples,
+      floor: rxFloorDbm('microwave_18ghz', rows[rows.length - 1].modulation),
     });
   }
   const loaded = nodes.length;
@@ -132,6 +136,7 @@ function buildGraph(entries: EquipmentLogEntry[], network: NetworkLevels | null)
           site: [l.site[0], l.site[1]],
           peer: [l.peer[0], l.peer[1]],
           samples: l.rx.flatMap((rx, i) => (rx === null ? [] : [{ t: start + i * step, rx }])),
+          floor: rxFloorDbm('microwave_18ghz'),
         });
       }
     }
@@ -184,6 +189,9 @@ function inputsAt(g: Graph, k: number): (number[] | null)[] {
   });
 }
 
+/** Signal lost. After a few hours at the bottom the 6 h median is the bottom too, and the link looks calm. */
+const isCut = (g: Graph, k: number, i: number) => g.nodes[i].samples[g.at[k][i]].rx <= g.nodes[i].floor;
+
 /** Lowest level within the horizon; null when not enough of it is measured (or not yet). */
 function lowestAhead(samples: RxSample[], from: number, minutes: number): number | null {
   const t0 = samples[from].t;
@@ -215,12 +223,13 @@ export function buildFadeRisk(
   // Same computation at every past time: what would have been announced, then what was measured
   const past = usable.map((k) => {
     const inputs = inputsAt(g, k);
-    const point = { t: new Date(g.times[k]).toISOString(), alerts: 0, right: 0, drops: 0, checked: 0 };
+    const point = { t: new Date(g.times[k]).toISOString(), alerts: 0, alerts_on_cut: 0, right: 0, drops: 0, checked: 0 };
     inputs.forEach((x, i) => {
       if (!x || x[0] <= FADE_GNN.calm_db) return;
       const r = fadeRisk(x, horizon);
       const alert = r.risk >= r.threshold;
       if (alert) point.alerts++;
+      if (alert && isCut(g, k, i)) point.alerts_on_cut++;
       const s = g.nodes[i].samples;
       const low = lowestAhead(s, g.at[k][i], horizon);
       if (low === null) return;
@@ -243,12 +252,13 @@ export function buildFadeRisk(
       if (!x) return;
       const n = g.nodes[i];
       const rx = n.samples[g.at[k][i]].rx;
-      const calm = x[0] > FADE_GNN.calm_db;
+      const cut = isCut(g, k, i);
+      const calm = !cut && x[0] > FADE_GNN.calm_db;
       const r = calm ? fadeRisk(x, horizon) : null;
       const low = lowestAhead(n.samples, g.at[k][i], horizon);
       const neighbours = g.near[i].flatMap(({ j, km }) => {
         const f = g.features[k][j];
-        return f ? [{ node_id: g.nodes[j].id, km: r1(km), below_db: r1(Math.max(0, -f[0])), fading: f[0] < FADE_GNN.fade_db }] : [];
+        return f ? [{ node_id: g.nodes[j].id, km: r1(km), below_db: r1(Math.max(0, -f[0])), fading: f[0] < FADE_GNN.fade_db, cut: isCut(g, k, j) }] : [];
       });
       links.push({
         node_id: n.id,
@@ -257,14 +267,16 @@ export function buildFadeRisk(
         peer: n.peer,
         rx_dbm: r1(rx),
         below_db: r1(Math.max(0, -x[0])),
-        state: !r ? 'en_baisse' : r.risk >= r.threshold ? 'alerte' : 'calme',
+        state: cut ? 'coupee' : !r ? 'en_baisse' : r.risk >= r.threshold ? 'alerte' : 'calme',
         risk_pct: r && pct(r.risk),
         risk_if_calm_around_pct: r && pct(fadeRisk([...x.slice(0, 5), 0, 0, 0, 0, 0, 0], horizon).risk),
         neighbours,
         measured_after: calm && low !== null ? { change_db: r1(low - rx), fell: low - rx <= -FADE_GNN.drop_db } : null,
       });
     });
-    links.sort((a, b) => (b.risk_pct ?? -1) - (a.risk_pct ?? -1) || b.below_db - a.below_db);
+    // Alerts, then lost signals (loaded links first), then the others
+    const rank = (l: FadeRiskLink) => (l.state === 'alerte' ? 0 : l.state === 'coupee' ? (l.loaded ? 1 : 2) : 3);
+    links.sort((a, b) => rank(a) - rank(b) || (b.risk_pct ?? -1) - (a.risk_pct ?? -1) || b.below_db - a.below_db);
   }
 
   return {

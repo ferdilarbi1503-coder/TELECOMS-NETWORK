@@ -314,6 +314,7 @@ La vue « Risque de chute » de l'onglet « Prédiction » répond à une questi
 - La plupart des alertes restent fausses. Au seuil de l'application, à 1 h : 29 % d'alertes justes et 45 % des chutes annoncées.
 - Au-delà de 3 h, le gain dû aux voisines est faible. À 15 et 30 min, ce réglage ne montre pas de gain par rapport à la liaison seule ; il se voit sur la précision moyenne et l'AUC.
 - Une liaison déjà en baisse n'a pas de risque affiché : le modèle a appris sur des liaisons calmes.
+- Une liaison sous le seuil de coupure (−90 dBm par défaut) est affichée « Signal perdu », sans risque. Coupée depuis plusieurs heures, elle semblerait calme, car sa médiane sur 6 h est elle aussi au plus bas. La vérification sur le passé garde ces cas : elle juge le modèle tel qu'il est.
 - Un seul mois, un seul opérateur, une seule bande de fréquences.
 
 **Liaisons voisines.** Pour le jeu de démonstration, les niveaux des autres liaisons du même réseau aux mêmes heures sont lus dans [data/openrainer_lepida_network.json](data/openrainer_lepida_network.json). Elles ne servent qu'à cette vue. Avec vos propres données, les voisines sont les liaisons chargées, à condition d'avoir leurs coordonnées.

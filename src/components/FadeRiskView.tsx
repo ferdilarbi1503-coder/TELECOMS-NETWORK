@@ -4,13 +4,14 @@ import { formatHorizon } from '../../shared/horizon';
 import type { FadeRiskLink, FadeRiskResponse, FadeRiskState, HealthLevel } from '../../shared/types';
 import { fr, signedFr } from '../utils/labels';
 import { dayHhmm } from './ForecastChart';
-import { GLYPH, NetworkMap, NIGHT, type MapNode } from './NetworkMap';
+import { CUT, GLYPH, NetworkMap, NIGHT, type MapNode } from './NetworkMap';
 import { errorText } from '../utils/errors';
 
-const STATE: Record<FadeRiskState, { level: HealthLevel; label: string; cls: string }> = {
-  alerte: { level: 'critique', label: 'Alerte de chute', cls: 'text-red-700 font-semibold' },
-  en_baisse: { level: 'risk', label: 'Déjà en baisse', cls: 'text-amber-700 font-semibold' },
-  calme: { level: 'normal', label: 'Calme', cls: 'text-emerald-700' },
+const STATE: Record<FadeRiskState, { level: HealthLevel; glyph: string; label: string; cls: string }> = {
+  alerte: { level: 'critique', glyph: GLYPH.critique, label: 'Alerte de chute', cls: 'text-red-700 font-semibold' },
+  coupee: { level: 'critique', glyph: CUT.glyph, label: CUT.word, cls: 'text-red-700 font-semibold' },
+  en_baisse: { level: 'risk', glyph: GLYPH.risk, label: 'Déjà en baisse', cls: 'text-amber-700 font-semibold' },
+  calme: { level: 'normal', glyph: GLYPH.normal, label: 'Calme', cls: 'text-emerald-700' },
 };
 const WORDS: Record<HealthLevel, string> = { critique: STATE.alerte.label, risk: STATE.en_baisse.label, normal: STATE.calme.label };
 
@@ -47,11 +48,13 @@ function Timeline({ past, index }: { past: FadeRiskResponse['past']; index: numb
 }
 
 function why(l: FadeRiskLink, hz: string, drop: number): string {
-  const falling = l.neighbours.filter((n) => n.fading).length;
+  const falling = l.neighbours.filter((n) => n.fading || n.cut).length;
   const around =
     l.neighbours.length === 0
       ? 'Aucune voisine mesurée.'
-      : `${falling} voisine${falling > 1 ? 's' : ''} sur ${l.neighbours.length} ${falling > 1 ? 'sont' : 'est'} en baisse.`;
+      : `${falling} voisine${falling > 1 ? 's' : ''} sur ${l.neighbours.length} ${falling > 1 ? 'sont' : 'est'} en baisse ou sans signal.`;
+  if (l.state === 'coupee')
+    return `Signal perdu : le niveau reçu est de ${fr(l.rx_dbm)} dBm, sous le seuil de coupure. La chute a déjà eu lieu, il n’y a donc pas de risque à donner. ${around}`;
   if (l.risk_pct === null || l.risk_if_calm_around_pct === null)
     return `Le niveau est déjà ${fr(l.below_db)} dB sous sa valeur nominale : le modèle annonce les chutes des liaisons calmes, il ne donne donc pas de risque ici. ${around}`;
   const effect =
@@ -92,7 +95,7 @@ export function FadeRiskView({ refreshKey }: { refreshKey: string }) {
   }, [refreshKey, at]);
 
   const nodes = useMemo(
-    (): MapNode[] => (data?.links ?? []).map((l) => ({ id: l.node_id, status: STATE[l.state].level, rx: l.rx_dbm, site: l.site, peer: l.peer })),
+    (): MapNode[] => (data?.links ?? []).map((l) => ({ id: l.node_id, status: STATE[l.state].level, rx: l.rx_dbm, site: l.site, peer: l.peer, cut: l.state === 'coupee' })),
     [data]
   );
 
@@ -149,7 +152,7 @@ export function FadeRiskView({ refreshKey }: { refreshKey: string }) {
         <>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <Tile label="Liaisons en alerte" value={count('alerte')} sub={`sur ${links.length} liaisons mesurées, à ${dayHhmm(data.at!)} UTC`} />
-            <Tile label="Déjà en baisse" value={count('en_baisse')} sub="niveau sous sa valeur nominale : pas de risque donné" />
+            <Tile label="Déjà en baisse" value={count('en_baisse')} sub={`et ${count('coupee')} sans signal : pas de risque donné`} />
             <Tile label="Alertes justes" value={checked ? share(checked.right, checked.alerts) : '—'} sub={checked ? `${checked.right.toLocaleString('fr-FR')} sur ${checked.alerts.toLocaleString('fr-FR')}, données chargées` : 'historique trop court pour vérifier'} />
             <Tile label="Chutes annoncées" value={checked ? share(checked.right, checked.drops) : '—'} sub={checked ? `${checked.right.toLocaleString('fr-FR')} sur ${checked.drops.toLocaleString('fr-FR')}, données chargées` : 'historique trop court pour vérifier'} />
           </div>
@@ -176,6 +179,7 @@ export function FadeRiskView({ refreshKey }: { refreshKey: string }) {
             <div className="flex flex-wrap items-baseline justify-between gap-2 text-slate-600">
               <span>
                 <span className="font-mono font-semibold text-slate-900">{dayHhmm(now.t)} UTC</span> : {now.alerts} alerte{now.alerts > 1 ? 's' : ''}
+                {now.alerts_on_cut > 0 && ` (${now.alerts_on_cut} sur ${now.alerts_on_cut > 1 ? 'des liaisons déjà coupées' : 'une liaison déjà coupée'})`}
                 {now.verified ? `, dont ${now.right} suivie${now.right > 1 ? 's' : ''} d’une chute ; ${now.drops} chute${now.drops > 1 ? 's' : ''} en tout` : ', résultat encore à venir'}
               </span>
               {index < past.length - 1 && (
@@ -188,8 +192,8 @@ export function FadeRiskView({ refreshKey }: { refreshKey: string }) {
             <section className="hero-field text-white rounded-lg overflow-hidden">
               <NetworkMap nodes={nodes} selected={shown.node_id} onSelect={setSelected} words={WORDS} near={near} dense={nodes.length > 30} />
               <div className="flex flex-wrap gap-x-5 gap-y-1 px-4 pb-3 text-blue-50">
-                {(['alerte', 'en_baisse', 'calme'] as const).map((s) => (
-                  <span key={s}><span style={{ color: NIGHT[STATE[s].level] }} aria-hidden>{GLYPH[STATE[s].level]}</span> {STATE[s].label} ({count(s)})</span>
+                {(['alerte', 'coupee', 'en_baisse', 'calme'] as const).map((s) => (
+                  <span key={s}><span style={{ color: NIGHT[STATE[s].level] }} aria-hidden>{STATE[s].glyph}</span> {STATE[s].label} ({count(s)})</span>
                 ))}
                 <span>Trait épais : la liaison choisie et ses voisines</span>
               </div>
@@ -198,7 +202,7 @@ export function FadeRiskView({ refreshKey }: { refreshKey: string }) {
             <section className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
               <h2 className="text-sm font-semibold text-slate-900">
                 <span className="font-mono">{shown.node_id}</span>{' '}
-                <span className={STATE[shown.state].cls}>{GLYPH[STATE[shown.state].level]} {STATE[shown.state].label}</span>
+                <span className={STATE[shown.state].cls}>{STATE[shown.state].glyph} {STATE[shown.state].label}</span>
               </h2>
               <p className="text-slate-700 leading-relaxed">{why(shown, hz, model.drop_db)}</p>
               {shown.measured_after && (
@@ -224,7 +228,7 @@ export function FadeRiskView({ refreshKey }: { refreshKey: string }) {
                           <td className="py-1 pr-3 text-left"><button type="button" onClick={() => setSelected(n.node_id)} className="font-mono text-blue-700 hover:underline cursor-pointer">{n.node_id}</button></td>
                           <td className="py-1 pr-3 font-mono">{fr(n.km)} km</td>
                           <td className="py-1 pr-3 font-mono">{fr(n.below_db)} dB</td>
-                          <td className={`py-1 text-left ${n.fading ? 'text-amber-700 font-semibold' : 'text-slate-500'}`}>{n.fading ? '▲ en baisse' : 'stable'}</td>
+                          <td className={`py-1 text-left ${n.cut ? STATE.coupee.cls : n.fading ? 'text-amber-700 font-semibold' : 'text-slate-500'}`}>{n.cut ? `${CUT.glyph} signal perdu` : n.fading ? '▲ en baisse' : 'stable'}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -257,11 +261,11 @@ export function FadeRiskView({ refreshKey }: { refreshKey: string }) {
                         <button type="button" aria-pressed={l.node_id === shown.node_id} className="font-mono text-slate-900 cursor-pointer">{l.node_id}</button>
                         {l.loaded && data.network_added > 0 && <span className="ml-2 text-[10px] text-blue-700">supervisée</span>}
                       </td>
-                      <td className={`py-1.5 pr-3 text-left whitespace-nowrap ${STATE[l.state].cls}`}>{GLYPH[STATE[l.state].level]} {STATE[l.state].label}</td>
+                      <td className={`py-1.5 pr-3 text-left whitespace-nowrap ${STATE[l.state].cls}`}>{STATE[l.state].glyph} {STATE[l.state].label}</td>
                       <td className="py-1.5 pr-3 font-mono font-semibold">{l.risk_pct === null ? '—' : percent(l.risk_pct)}</td>
-                      <td className="py-1.5 pr-3 font-mono">{l.neighbours.filter((n) => n.fading).length} / {l.neighbours.length}</td>
+                      <td className="py-1.5 pr-3 font-mono">{l.neighbours.filter((n) => n.fading || n.cut).length} / {l.neighbours.length}</td>
                       <td className="py-1.5 pr-3 font-mono">{fr(l.rx_dbm)}</td>
-                      <td className="py-1.5 text-left">{l.measured_after ? (l.measured_after.fell ? `chute (${signedFr(l.measured_after.change_db)} dB)` : 'pas de chute') : l.state === 'en_baisse' ? '—' : 'à venir'}</td>
+                      <td className="py-1.5 text-left">{l.measured_after ? (l.measured_after.fell ? `chute (${signedFr(l.measured_after.change_db)} dB)` : 'pas de chute') : l.risk_pct === null ? '—' : 'à venir'}</td>
                     </tr>
                   ))}
                 </tbody>

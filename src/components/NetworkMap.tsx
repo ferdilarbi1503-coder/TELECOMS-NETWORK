@@ -8,7 +8,11 @@ export interface MapNode {
   rx: number | null;
   site: [lat: number, lon: number] | null;
   peer: [lat: number, lon: number] | null;
+  /** Signal lost: dashed line, with its own word. */
+  cut?: boolean;
 }
+
+export const CUT = { glyph: '✕', word: 'Signal perdu' };
 
 /** State colours on the dark header; always shown with a label or a glyph. */
 export const NIGHT: Record<HealthLevel, string> = { normal: '#45d9a0', risk: '#ffc247', critique: '#ff7272' };
@@ -156,7 +160,7 @@ export function NetworkMap({
                   key={n.id}
                   role="button"
                   tabIndex={0}
-                  aria-label={`${n.id}, ${words[n.status].toLowerCase()}`}
+                  aria-label={`${n.id}, ${(n.cut ? CUT.word : words[n.status]).toLowerCase()}`}
                   aria-pressed={n.id === selected}
                   className="cursor-pointer outline-none focus-visible:[&>circle:last-of-type]:stroke-white"
                   onClick={() => onSelect(n.id)}
@@ -175,7 +179,7 @@ export function NetworkMap({
                     <circle cx={m[0]} cy={m[1]} r="19" fill="none" stroke={color} strokeWidth="1.5" className="motion-safe:animate-ping [transform-box:fill-box] origin-center" style={{ animationDuration: '2.6s' }} />
                   )}
                   {on && <circle cx={m[0]} cy={m[1]} r={dense ? 13 : 24} fill="none" stroke="#fff" strokeWidth="1.5" />}
-                  <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={color} strokeWidth={on || near?.has(n.id) ? 4 : dense ? 1.75 : 3} strokeOpacity={!near || on || near.has(n.id) || n.status === 'critique' ? 1 : 0.55} strokeLinecap="round" />
+                  <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={color} strokeWidth={on || near?.has(n.id) ? 4 : dense ? 1.75 : 3} strokeOpacity={!near || on || near.has(n.id) || n.status === 'critique' ? 1 : 0.55} strokeLinecap={n.cut ? 'butt' : 'round'} strokeDasharray={n.cut ? '4 3' : undefined} />
                   {(n.peer ? [a, b] : [a]).map((p, i) => (
                     <circle key={i} cx={p[0]} cy={p[1]} r={dense ? 1.75 : 3.5} fill="#fff" stroke={color} strokeWidth={dense ? 1 : 2} />
                   ))}
@@ -200,7 +204,7 @@ export function NetworkMap({
             >
               <div className="font-mono font-semibold">{hovered.n.id}</div>
               <div className="text-slate-600">
-                {GLYPH[hovered.n.status]} {words[hovered.n.status]}
+                {hovered.n.cut ? CUT.glyph : GLYPH[hovered.n.status]} {hovered.n.cut ? CUT.word : words[hovered.n.status]}
                 {hovered.n.rx !== null && <> · Rx <span className="font-mono">{fr(hovered.n.rx)} dBm</span></>}
               </div>
             </div>
