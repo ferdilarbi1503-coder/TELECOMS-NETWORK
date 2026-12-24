@@ -1,5 +1,26 @@
 @import "tailwindcss";
 
+/* Softer cards on every page */
+@theme {
+  --radius-md: 0.5rem;
+  --radius-lg: 0.875rem;
+}
+
+.card {
+  background: #ffffff;
+  border-radius: 1rem;
+  box-shadow: 0 1px 2px rgb(12 33 71 / 0.06), 0 8px 24px -12px rgb(12 33 71 / 0.18);
+}
+
+/* Night field shared by the top bar and the dashboard header */
+.bar-field {
+  background-color: #0c2147;
+}
+
+.hero-field {
+  background: radial-gradient(90% 120% at 78% 20%, #1d55a5 0%, #143a78 42%, #0c2147 100%);
+}
+
 @layer base {
   :root {
     --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;

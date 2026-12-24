@@ -48,7 +48,7 @@ function Card({
   onOpen: () => void;
 }) {
   return (
-    <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-3 text-xs flex flex-col">
+    <div className="card p-6 space-y-3 text-xs flex flex-col">
       <div className="flex items-baseline justify-between gap-2">
         <h3 className="text-sm font-semibold text-slate-900 inline-flex items-center gap-1.5">
           {icon}
@@ -134,7 +134,7 @@ export function PendingDecisionsPanel({ refreshKey, onOpen }: { refreshKey: stri
   return (
     <section className="space-y-3" aria-labelledby="pending-title">
       <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
-        <h2 id="pending-title" className="text-sm font-semibold text-slate-900 inline-flex items-center gap-1.5">
+        <h2 id="pending-title" className="text-base font-semibold text-slate-900 inline-flex items-center gap-1.5">
           <ClipboardCheck className="w-4 h-4 text-blue-700" />
           À décider
           <span className="font-normal text-slate-500">
@@ -160,7 +160,7 @@ export function PendingDecisionsPanel({ refreshKey, onOpen }: { refreshKey: stri
       </div>
 
       {totalPending === 0 ? (
-        <p className="bg-white border border-slate-200 rounded-lg px-4 py-3 text-xs text-slate-600 flex flex-wrap gap-x-6 gap-y-1">
+        <p className="card px-6 py-4 text-xs text-slate-600 flex flex-wrap gap-x-6 gap-y-1">
           <span>
             <button type="button" onClick={() => onOpen('security')} className="text-blue-700 hover:underline cursor-pointer">Sécurité</button> :{' '}
             {s.incidents === 0 ? 'aucun incident détecté' : 'toutes les réponses sont décidées'}

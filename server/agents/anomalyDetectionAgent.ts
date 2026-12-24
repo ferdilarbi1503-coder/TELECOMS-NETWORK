@@ -400,7 +400,7 @@ export function runAnomalyDetectionAgent(
         metric: 'tx_power_dbm',
         level: txStatus,
         data_basis: 'mixed',
-        summary: `Puissance émise inférieure de ${Math.abs(txDelta).toFixed(1)} dB ${against}`,
+        summary: `Puissance émise inférieure de ${Math.abs(txDelta).toFixed(1).replace('.', ',')} dB ${against}`,
         evidence: `Mesuré ${m.tx_power_dbm} dBm, référence ${refs.tx_power_dbm} dBm${missing.has('temperature_c') ? '' : ` (température ${m.temperature_c} °C)`}`,
       });
       actions.push({
@@ -431,7 +431,7 @@ export function runAnomalyDetectionAgent(
         summary: refs.rx_power_dbm === null
           ? `Niveau reçu ${m.rx_power_dbm} dBm, sous le seuil de coupure (${rxFloor} dBm)`
           : rxDelta <= th.rx_delta_risk_db || isDown
-            ? `Niveau reçu inférieur de ${Math.abs(rxDelta).toFixed(1)} dB ${against}`
+            ? `Niveau reçu inférieur de ${Math.abs(rxDelta).toFixed(1).replace('.', ',')} dB ${against}`
             : `Niveau reçu prévu à ${pRx.toFixed(1)} dBm dans ${formatHorizon(agent1.horizon_minutes)}`,
         evidence: `Mesuré ${m.rx_power_dbm} dBm, référence ${refs.rx_power_dbm ?? '—'} dBm (dérive ${node.rx_drift_db_per_h.toFixed(2)} dB/h)`,
       });
@@ -457,7 +457,7 @@ export function runAnomalyDetectionAgent(
         metric: 'snr_db',
         level: snrStatus,
         data_basis: 'mixed',
-        summary: `SNR ${m.snr_db} dB${refs.snr_db === null ? '' : `, inférieur de ${Math.abs(snrDelta).toFixed(1)} dB ${against}`}, malgré un niveau reçu normal`,
+        summary: `SNR ${m.snr_db} dB${refs.snr_db === null ? '' : `, inférieur de ${Math.abs(snrDelta).toFixed(1).replace('.', ',')} dB ${against}`}, malgré un niveau reçu normal`,
         evidence: `Mesuré ${m.snr_db} dB, référence ${refs.snr_db ?? '—'} dB (prévu ${pSnr} dB)`,
       });
       actions.push({

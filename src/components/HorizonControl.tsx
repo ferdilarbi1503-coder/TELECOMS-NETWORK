@@ -19,7 +19,7 @@ export function HorizonControl({ minutes, busy, onChange }: { minutes: number; b
 
   return (
     <form
-      className="flex items-center gap-1.5 text-xs font-normal text-slate-700 py-1"
+      className="flex items-center gap-1.5 text-xs font-normal text-white py-1"
       onSubmit={(e) => {
         e.preventDefault();
         setError(!valid);
@@ -36,14 +36,14 @@ export function HorizonControl({ minutes, busy, onChange }: { minutes: number; b
         aria-invalid={error}
         aria-describedby="horizon-hint"
         onChange={(e) => setDraft({ ...draft, value: e.target.value })}
-        className={`w-16 px-2 py-1 font-mono text-right bg-white border rounded-md ${error ? 'border-red-500' : 'border-slate-300'}`}
+        className={`w-16 px-2 py-1 font-mono text-right text-white bg-white/10 border rounded-md ${error ? 'border-red-400' : 'border-white/25'}`}
       />
       <select
         aria-label="Unité"
         value={draft.unit}
         disabled={busy}
         onChange={(e) => setDraft({ ...draft, unit: e.target.value as Unit })}
-        className="px-1.5 py-1 bg-white border border-slate-300 rounded-md"
+        className="px-1.5 py-1 text-white bg-white/10 border border-white/25 rounded-md [&>option]:text-slate-900"
       >
         <option value="min">min</option>
         <option value="h">h</option>
@@ -51,11 +51,11 @@ export function HorizonControl({ minutes, busy, onChange }: { minutes: number; b
       <button
         type="submit"
         disabled={busy || (valid && typed === minutes)}
-        className="px-3 py-1 font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 disabled:opacity-40 cursor-pointer disabled:cursor-default"
+        className="px-3 py-1 font-medium text-slate-900 bg-white rounded-full hover:bg-blue-50 disabled:bg-white/15 disabled:text-blue-100 cursor-pointer disabled:cursor-default"
       >
         {busy ? 'Calcul…' : 'Prédire'}
       </button>
-      <span id="horizon-hint" className={`whitespace-nowrap ${error ? 'text-red-700' : 'text-slate-500'}`}>de 1 min à 24 h</span>
+      <span id="horizon-hint" className={`whitespace-nowrap ${error ? 'text-red-300' : 'text-blue-100/75'}`}>de 1 min à 24 h</span>
     </form>
   );
 }

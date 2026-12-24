@@ -429,10 +429,9 @@ export function TopInterventions({ refreshKey, onOpen }: { refreshKey: string; o
   const top = (result?.nodes ?? []).filter((n) => n.priority.level !== 'P4').slice(0, 5);
 
   return (
-    <div className="bg-white border border-slate-200 rounded-lg overflow-hidden text-xs">
-      <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
-        <h2 className="text-sm font-semibold text-slate-900 inline-flex items-center gap-1.5">
-          <Wrench className="w-4 h-4 text-blue-700" aria-hidden />
+    <div className="card p-6 text-xs flex flex-col gap-4">
+      <div className="flex items-baseline justify-between">
+        <h2 className="text-base font-semibold text-slate-900">
           Interventions prioritaires
         </h2>
         <button type="button" onClick={onOpen} className="text-blue-700 hover:underline cursor-pointer">
@@ -441,11 +440,11 @@ export function TopInterventions({ refreshKey, onOpen }: { refreshKey: string; o
       </div>
       {!result && <div className="h-24 animate-pulse" />}
       {result && top.length === 0 && (
-        <div className="px-5 py-4 text-slate-500">Aucune intervention nécessaire : tous les équipements sont en surveillance simple.</div>
+        <div className="py-4 text-slate-500">Aucune intervention nécessaire : tous les équipements sont en surveillance simple.</div>
       )}
       <div className="divide-y divide-slate-100">
         {top.map((n) => (
-          <div key={n.node_id} className="px-5 py-3 flex flex-col md:flex-row md:items-start justify-between gap-2">
+          <div key={n.node_id} className="py-4 first:pt-0 space-y-2">
             <div className="space-y-0.5 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className={`inline-block px-1.5 py-0.5 rounded font-semibold ${LEVEL_STYLE[n.priority.level]}`}>
@@ -460,7 +459,7 @@ export function TopInterventions({ refreshKey, onOpen }: { refreshKey: string; o
               <div className="text-slate-700">{n.causes[0]?.label ?? '—'}</div>
               <div className="text-slate-500">{n.degradation.summary}</div>
             </div>
-            <div className="md:text-right md:max-w-[45%] text-slate-600">
+            <div className="text-slate-800">
               {n.actions[0] ? (
                 <>
                   {n.actions[0].action}
@@ -476,7 +475,7 @@ export function TopInterventions({ refreshKey, onOpen }: { refreshKey: string; o
         ))}
       </div>
       {result && result.counts.silent > 0 && (
-        <div className="px-5 py-2.5 border-t border-slate-100 text-slate-500">
+        <div className="mt-auto pt-3 border-t border-slate-100 text-slate-500">
           À part : {result.counts.silent} liaison(s) sans signal depuis le début des données, probablement hors service (
           {result.nodes.filter((n) => n.degradation.state === 'sans_signal').slice(0, 5).map((n) => n.node_id).join(', ')}
           {result.counts.silent > 5 ? '…' : ''}).

@@ -287,10 +287,9 @@ export function ForecastSummary({ refreshKey, onOpen }: { refreshKey: string; on
   const hi = data.horizons_min.indexOf(data.horizon_min);
   const loaded = data.scores[hi].loaded;
   return (
-    <section className="bg-white border border-slate-200 rounded-lg p-4 space-y-3 text-xs">
+    <section className="card p-6 space-y-4 text-xs">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-sm font-semibold text-slate-900 inline-flex items-center gap-1.5">
-          <LineChart className="w-4 h-4 text-blue-700" />
+        <h2 className="text-base font-semibold text-slate-900">
           Prédiction du niveau reçu à +{formatHorizon(data.horizon_min)}
         </h2>
         <button type="button" onClick={onOpen} className="text-blue-700 hover:underline cursor-pointer">Toutes les prédictions</button>
@@ -311,7 +310,7 @@ export function ForecastSummary({ refreshKey, onOpen }: { refreshKey: string; on
                 </tr>
               </thead>
               <tbody>
-                {data.links.slice(0, 5).map((l) => {
+                {data.links.slice(0, 12).map((l) => {
                   const at = l.steps[hi];
                   return (
                     <tr key={l.node_id} className="border-b border-slate-100">
@@ -328,7 +327,7 @@ export function ForecastSummary({ refreshKey, onOpen }: { refreshKey: string; on
           </div>
           {loaded && (
             <p className="text-[11px] text-slate-500">
-              Les 5 plus fortes variations sur {data.links.length} liaisons. Erreur vérifiée sur {loaded.n.toLocaleString('fr-FR')} prédictions : {db(loaded.rmse_model_db)} dB, contre {db(loaded.rmse_persistence_db)} dB sans modèle.
+              {data.links.length > 12 ? `Les 12 plus fortes variations sur ${data.links.length} liaisons.` : 'De la plus forte variation à la plus faible.'} Erreur vérifiée sur {loaded.n.toLocaleString('fr-FR')} prédictions : {db(loaded.rmse_model_db)} dB, contre {db(loaded.rmse_persistence_db)} dB sans modèle.
             </p>
           )}
         </>

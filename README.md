@@ -328,12 +328,13 @@ Le modèle ne voit que les alarmes, ni les mesures radio ni les KPI. Une panne q
 ### Tableau de bord et rapport de maintenance
 
 **Tableau de bord.** Le premier onglet montre :
+- une carte des équipements mesurés, à leurs coordonnées réelles et colorés selon leur état (sans fond de carte : rien n'est chargé depuis l'extérieur). Un clic affiche dessous le niveau mesuré et prédit de l'équipement ;
 - la date de la dernière mesure et de la dernière alarme ;
 - les alarmes actives, dont les critiques et majeures, et celles à impact service ;
 - les équipements à risque de panne élevé à la durée choisie ;
 - les équipements détectés, par technologie radio, avec ceux hors périmètre ;
 - les interventions les plus prioritaires du superviseur radio ;
-- les cinq liaisons dont le niveau reçu doit le plus varier à la durée choisie, avec la valeur mesurée et la valeur prédite ;
+- les liaisons mesurées (12 au plus), de la plus forte variation prévue à la plus faible à la durée choisie, avec la valeur mesurée et la valeur prédite ;
 - le bloc **« À décider »** : les incidents de sécurité et les propositions de veille qui attendent la décision de l'équipe, les plus urgents d'abord. Il tient en une ligne quand rien n'attend. Il indique aussi si la collecte SNMP et la réception syslog sont actives ;
 - un histogramme des alarmes par heure (historique de 3 jours ou moins) ou par jour, empilé par sévérité. Il a une info-bulle au survol et une vue tableau ;
 - les équipements au risque de panne le plus élevé ;

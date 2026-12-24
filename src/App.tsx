@@ -30,15 +30,14 @@ import {
   type InjectionFeedback,
 } from './components/SourcesView';
 import { EquipmentView } from './components/EquipmentView';
-import { HEALTH_META, dateTime } from './utils/labels';
+import { dateTime } from './utils/labels';
 import { Agent2TheoreticalView } from './components/Agent2TheoreticalView';
 import { Agent3AnomaliesView } from './components/Agent3AnomaliesView';
-import { DashboardPanel } from './components/DashboardPanel';
-import { PendingDecisionsPanel } from './components/PendingDecisionsPanel';
-import { ForecastSummary, ForecastView } from './components/ForecastView';
+import { DashboardView } from './components/DashboardView';
+import { ForecastView } from './components/ForecastView';
 import { FailurePredictionView } from './components/FailurePredictionView';
 import { FinalReportModal } from './components/FinalReportModal';
-import { SupervisionView, TopInterventions } from './components/SupervisionView';
+import { SupervisionView } from './components/SupervisionView';
 import { EnergyView } from './components/EnergyView';
 import { HorizonControl } from './components/HorizonControl';
 import { SecurityView } from './components/SecurityView';
@@ -112,10 +111,10 @@ function DataDates({ agent1, refreshKey }: { agent1: Agent1Result; refreshKey: s
   }, [refreshKey]);
   const measure = agent1.nodes.reduce((m, n) => (n.latest_entry.timestamp > m ? n.latest_entry.timestamp : m), '');
   return (
-    <p className="text-xs text-slate-500 mt-1">
-      {measure && <>Dernière mesure : <span className="font-mono text-slate-700">{dateTime(measure)} UTC</span></>}
+    <p className="text-xs text-blue-100/80 mt-3">
+      {measure && <>Dernière mesure : <span className="font-mono text-white">{dateTime(measure)} UTC</span></>}
       {measure && alarm && ' · '}
-      {alarm && <>dernière alarme : <span className="font-mono text-slate-700">{dateTime(alarm)} UTC</span></>}
+      {alarm && <>dernière alarme : <span className="font-mono text-white">{dateTime(alarm)} UTC</span></>}
     </p>
   );
 }
@@ -436,7 +435,7 @@ export default function App() {
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       {/* Top bar: title and actions, then the tabs on their own row */}
       <header
-        className={`bg-white border-b border-slate-200 sticky top-0 z-20 ${
+        className={`bar-field text-white sticky top-0 z-20 ${
           isModalOpen ? 'print-hide' : ''
         }`}
       >
@@ -444,9 +443,9 @@ export default function App() {
         <button
           type="button"
           onClick={() => setActiveTab('overview')}
-          className="inline-flex items-center gap-2 min-w-0 text-base sm:text-lg font-bold tracking-tight text-slate-900 cursor-pointer"
+          className="inline-flex items-center gap-2 min-w-0 text-base sm:text-lg font-bold tracking-tight text-white cursor-pointer"
         >
-          <RadioTower className="w-5 h-5 shrink-0 text-blue-700" aria-hidden />
+          <RadioTower className="w-5 h-5 shrink-0 text-blue-200" aria-hidden />
           <span className="truncate">Supervision Intelligente du Réseau Radio</span>
         </button>
 
@@ -455,7 +454,7 @@ export default function App() {
             htmlFor="header-csv-file-input"
             title="Choisir un fichier CSV ou Excel et injecter pour la prédiction"
             aria-label="Choisir un fichier CSV ou Excel et injecter pour la prédiction"
-            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0 transition-colors select-none ${
+            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-white/10 rounded-full hover:bg-white/20 whitespace-nowrap shrink-0 transition-colors select-none ${
               isBusy || loading ? 'opacity-50 pointer-events-none' : 'cursor-pointer'
             }`}
           >
@@ -468,7 +467,7 @@ export default function App() {
               onChange={(e) => handleHeaderCsvPick(e.target.files?.[0])}
               className="sr-only"
             />
-            <Upload className="w-3.5 h-3.5 text-blue-700" />
+            <Upload className="w-3.5 h-3.5" />
             <span className="hidden lg:inline">Importer CSV / Excel</span>
           </label>
           <button
@@ -476,9 +475,9 @@ export default function App() {
             onClick={() => setShowLogsModal(true)}
             title="Journaux d’équipements en temps réel"
             aria-label="Journaux d’équipements en temps réel"
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-white/10 rounded-full hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
-            <ScrollText className="w-3.5 h-3.5 text-blue-700" />
+            <ScrollText className="w-3.5 h-3.5" />
             <span className="hidden lg:inline">Journaux</span>
           </button>
           <button
@@ -487,9 +486,9 @@ export default function App() {
             onClick={() => setShowReport(true)}
             title="Rapport de synthèse (mesures, bilan de liaison, anomalies)"
             aria-label="Rapport de synthèse"
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-white/10 rounded-full hover:bg-white/20 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
-            <FileText className="w-3.5 h-3.5 text-blue-700" />
+            <FileText className="w-3.5 h-3.5" />
             <span className="hidden lg:inline">Rapport</span>
           </button>
           <button
@@ -498,7 +497,7 @@ export default function App() {
             onClick={handleRunFullPipeline}
             title="Relancer l’analyse sur les données actuelles"
             aria-label="Actualiser l’analyse"
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-900 bg-white rounded-full hover:bg-blue-50 disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin' : ''}`} />
             <span className="hidden md:inline">Actualiser l’analyse</span>
@@ -507,7 +506,7 @@ export default function App() {
        </div>
 
        <div className="px-6 flex flex-wrap items-center justify-between gap-x-6">
-        <nav className="flex items-center gap-6 overflow-x-auto text-sm font-medium text-slate-600">
+        <nav className="flex items-center gap-6 overflow-x-auto text-sm font-medium text-blue-100/80">
           {NAV_ITEMS.map((item) => (
             <button
               key={item.id}
@@ -516,12 +515,12 @@ export default function App() {
               aria-current={isInTab(item, activeTab) ? 'page' : undefined}
               className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer py-2 ${
                 isInTab(item, activeTab)
-                  ? 'text-slate-900 border-b-2 border-blue-700'
-                  : 'hover:text-slate-900 border-b-2 border-transparent'
+                  ? 'text-white border-b-2 border-white'
+                  : 'hover:text-white border-b-2 border-transparent'
               }`}
             >
               <item.icon
-                className={`w-4 h-4 ${isInTab(item, activeTab) ? 'text-blue-700' : 'text-slate-400'}`}
+                className={`w-4 h-4 ${isInTab(item, activeTab) ? 'text-white' : 'text-blue-200/70'}`}
                 aria-hidden
               />
               {item.label}
@@ -538,7 +537,26 @@ export default function App() {
        </div>
       </header>
 
-      {/* Main Content */}
+      {pipeline && activeTab === 'overview' && (
+        <main className={isModalOpen ? 'print-hide' : ''}>
+          {error && <div className="bg-red-50 text-red-800 px-6 py-2.5 text-xs">{error}</div>}
+          <DashboardView
+            agent1={pipeline.agent1}
+            agent3={pipeline.agent3}
+            refreshKey={supervisionKey}
+            dates={<DataDates agent1={pipeline.agent1} refreshKey={supervisionKey} />}
+            onOpenEquipment={(node) => {
+              setEquipment(node);
+              setActiveTab('equipment');
+            }}
+            onOpenForecast={openForecast}
+            onOpenTab={setActiveTab}
+          />
+        </main>
+      )}
+
+      {/* Other tabs */}
+      {!(pipeline && activeTab === 'overview') && (
       <main
         className={`flex-1 max-w-[1360px] w-full mx-auto px-6 py-6 space-y-6 ${
           isModalOpen ? 'print-hide' : ''
@@ -582,36 +600,6 @@ export default function App() {
                 className="h-36 bg-white border border-slate-200 rounded-lg animate-pulse"
               />
             ))}
-          </div>
-        )}
-
-        {pipeline && activeTab === 'overview' && (
-          <div className="space-y-6">
-            {/* Hero Title */}
-            <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-4">
-              <div className="max-w-4xl">
-                <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-                  Supervision &amp; Optimisation Intelligente du Réseau Radio
-                </h1>
-                <p className="text-sm text-slate-600 mt-1">
-                  Faisceaux hertziens (FH, mmWave / E-band) et réseau d’accès radio 2G, 3G, 4G et 5G.
-                </p>
-                <DataDates agent1={pipeline.agent1} refreshKey={supervisionKey} />
-              </div>
-              <div className="text-right">
-                <div className="text-xs text-slate-500">État global du réseau</div>
-                <div className={`text-lg ${HEALTH_META[pipeline.agent3.global_status].textClass}`}>
-                  {HEALTH_META[pipeline.agent3.global_status].glyph}{' '}
-                  {HEALTH_META[pipeline.agent3.global_status].label}
-                </div>
-              </div>
-            </div>
-
-            <DashboardPanel refreshKey={supervisionKey} onOpenPrediction={() => setActiveTab('prediction')}>
-              <TopInterventions refreshKey={supervisionKey} onOpen={() => setActiveTab('supervision')} />
-              <ForecastSummary refreshKey={supervisionKey} onOpen={() => openForecast(null)} />
-              <PendingDecisionsPanel refreshKey={supervisionKey} onOpen={(tab) => setActiveTab(tab)} />
-            </DashboardPanel>
           </div>
         )}
 
@@ -682,6 +670,7 @@ export default function App() {
         )}
 
       </main>
+      )}
 
       {showReport && pipeline && (
         <FinalReportModal
