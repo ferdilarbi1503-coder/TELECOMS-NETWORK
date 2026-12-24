@@ -48,11 +48,12 @@ function Timeline({ past, index }: { past: FadeRiskResponse['past']; index: numb
 }
 
 function why(l: FadeRiskLink, hz: string, drop: number): string {
-  const falling = l.neighbours.filter((n) => n.fading || n.cut).length;
+  const falling = l.neighbours.filter((n) => n.fading).length;
+  const cut = l.neighbours.filter((n) => n.cut && !n.fading).length;
   const around =
     l.neighbours.length === 0
       ? 'Aucune voisine mesurée.'
-      : `${falling} voisine${falling > 1 ? 's' : ''} sur ${l.neighbours.length} ${falling > 1 ? 'sont' : 'est'} en baisse ou sans signal.`;
+      : `${falling} voisine${falling > 1 ? 's' : ''} sur ${l.neighbours.length} ${falling > 1 ? 'sont' : 'est'} en baisse${cut > 0 ? `, et ${cut} autre${cut > 1 ? 's' : ''} sans signal` : ''}.`;
   if (l.state === 'coupee')
     return `Signal perdu : le niveau reçu est de ${fr(l.rx_dbm)} dBm, sous le seuil de coupure. La chute a déjà eu lieu, il n’y a donc pas de risque à donner. ${around}`;
   if (l.risk_pct === null || l.risk_if_calm_around_pct === null)
@@ -263,7 +264,7 @@ export function FadeRiskView({ refreshKey }: { refreshKey: string }) {
                       </td>
                       <td className={`py-1.5 pr-3 text-left whitespace-nowrap ${STATE[l.state].cls}`}>{STATE[l.state].glyph} {STATE[l.state].label}</td>
                       <td className="py-1.5 pr-3 font-mono font-semibold">{l.risk_pct === null ? '—' : percent(l.risk_pct)}</td>
-                      <td className="py-1.5 pr-3 font-mono">{l.neighbours.filter((n) => n.fading || n.cut).length} / {l.neighbours.length}</td>
+                      <td className="py-1.5 pr-3 font-mono">{l.neighbours.filter((n) => n.fading).length} / {l.neighbours.length}</td>
                       <td className="py-1.5 pr-3 font-mono">{fr(l.rx_dbm)}</td>
                       <td className="py-1.5 text-left">{l.measured_after ? (l.measured_after.fell ? `chute (${signedFr(l.measured_after.change_db)} dB)` : 'pas de chute') : l.risk_pct === null ? '—' : 'à venir'}</td>
                     </tr>
