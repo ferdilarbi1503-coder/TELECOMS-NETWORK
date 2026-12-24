@@ -14,6 +14,7 @@ import type {
 import { clip } from '../rng.js';
 import { generateSampleEquipmentLogs } from './sampleLogs.js';
 import { rxFloorDbm } from './theoreticalSimAgent.js';
+import { MEASUREMENT_ALIASES, isMetricColumn, isNodeColumn, normalizeColumnKey } from '../../shared/columns.js';
 import { clampHorizon, formatHorizon } from '../../shared/horizon.js';
 import { checkRxModel, inTrainedBand, predictRxChange, rxFeatures, rxHorizon, rxModelAccepted, rxSamples, usualValue } from './rxForecast.js';
 import { RX_FORECAST } from './rxForecastWeights.js';
@@ -190,17 +191,6 @@ function normalizeModulation(raw: unknown): ModulationOrder | undefined {
   return undefined;
 }
 
-/** Column-name normalisation shared by every importer (BOM, accents, case, punctuation). */
-export function normalizeColumnKey(key: string): string {
-  return key
-    .replace(/^\uFEFF/, '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    // CJK ideographs are kept: operator exports (e.g. China Mobile, Huawei U2000/NCE) use Chinese headers
-    .replace(/[^a-z0-9\u3400-\u4dbf\u4e00-\u9fff]/g, '');
-}
-
 export function pickField(obj: Record<string, unknown>, aliases: readonly string[]): unknown {
   for (const key of Object.keys(obj)) {
     const k = normalizeColumnKey(key);
@@ -210,44 +200,6 @@ export function pickField(obj: Record<string, unknown>, aliases: readonly string
   }
   return undefined;
 }
-
-/** Aliases (already normalised) recognised for each measurement column. */
-export const MEASUREMENT_ALIASES = {
-  node_id: [
-    'nodeid', 'node', 'equipmentid', 'equipment', 'equipementid', 'equipement', 'noeud',
-    'host', 'hostname', 'site', 'link', 'linkid', 'liaison', 'ne', 'nename', 'neid',
-    'networkelement', 'elementreseau', 'device', 'devicename',
-    // Chinese: NE name, device name, NE
-    '网元名称', '设备名称', '网元', '网元名',
-  ],
-  timestamp: [
-    'timestamp', 'time', 'date', 'datetime', 'ts', 'horodatage', 'dateheure', 'heure',
-    // Chinese: timestamp, time, collection time, start time
-    '时间戳', '时间', '采集时间', '开始时间', '统计时间',
-  ],
-  tech_type: ['techtype', 'tech', 'technology', 'technologie', 'type'],
-  throughput_mbps: ['throughputmbps', 'throughput', 'trafficmbps', 'traffic', 'debit', 'bitrate', 'ratembps'],
-  tx_rate_mbps: ['txratembps', 'txrate', 'txmbps', 'debittransmis'],
-  rx_rate_mbps: ['rxratembps', 'rxrate', 'rxmbps', 'debitrecu'],
-  capacity_mbps: ['capacitymbps', 'capacity', 'maxcapacity', 'capacite'],
-  tx_power_dbm: ['txpowerdbm', 'txpower', 'txdbm', 'ptx', 'eirp', 'tx', 'puissanceemise', 'txlevel'],
-  rx_power_dbm: ['rxpowerdbm', 'rxpower', 'rxdbm', 'rsldbm', 'rsl', 'prx', 'rsrp', 'rx', 'puissancerecue', 'rxlevel'],
-  snr_db: ['snrdb', 'snr', 'sinrdb', 'sinr', 'osnr', 'cnr'],
-  ber: ['ber', 'biterrorrate', 'tauxerreur', 'prefecber', 'tebe'],
-  packet_loss_pct: ['packetlosspct', 'packetloss', 'plr', 'pertepaquets'],
-  latency_ms: ['latencyms', 'latency', 'latence', 'rtt', 'delay'],
-  jitter_ms: ['jitterms', 'jitter', 'gigue'],
-  temperature_c: ['temperaturec', 'temperature', 'temp'],
-  cpu_usage: ['cpuusage', 'cpu', 'cpuload'],
-  distance_km: ['distancekm', 'distance', 'dist', 'longueur'],
-  frequency_ghz: ['frequencyghz', 'frequency', 'freq', 'freqghz', 'frequence'],
-  bandwidth_mhz: ['bandwidthmhz', 'bandwidth', 'bw', 'bande', 'channelwidth'],
-  modulation: ['modulation', 'mod', 'qam', 'acm'],
-  site_lat: ['sitelat', 'lat', 'latitude', 'site0lat', 'sitealat', 'lata', 'nelat', 'gpslat'],
-  site_lon: ['sitelon', 'lon', 'lng', 'longitude', 'site0lon', 'sitealon', 'lona', 'nelon', 'gpslon'],
-  peer_lat: ['site1lat', 'siteblat', 'latb', 'farendlat', 'remotelat'],
-  peer_lon: ['site1lon', 'siteblon', 'lonb', 'farendlon', 'remotelon'],
-} as const satisfies Record<string, readonly string[]>;
 
 const A: Record<keyof typeof MEASUREMENT_ALIASES, readonly string[]> = MEASUREMENT_ALIASES;
 
@@ -661,15 +613,6 @@ export function parseEquipmentLogContent(
   }
 
   // 2. CSV / TSV / semicolon CSV
-  const normalizeHeader = (h: string) =>
-    h
-      .replace(/^\uFEFF/, '')
-      .trim()
-      .replace(/^["']|["']$/g, '')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase();
-
   const splitCsvRow = (line: string, sepChar: string): string[] => {
     const out: string[] = [];
     let current = '';
@@ -701,24 +644,11 @@ export function parseEquipmentLogContent(
       ? ';'
       : ',';
   const headerCols = splitCsvRow(firstLine, sep).map((c) => c.trim().replace(/^["']|["']$/g, ''));
-  const normalizedHeaders = headerCols.map(normalizeHeader);
-  const hasNodeCol = normalizedHeaders.some((c) =>
-    /^(node|node_?id|equipment|equipment_?id|equipement|equipement_?id|noeud|site|host|link|link_?id|liaison)$/.test(
-      c
-    )
-  );
-  const hasMetricCol = normalizedHeaders.some((c) =>
-    /rx|tx|rsl|rsrp|rsrq|rssi|snr|sinr|osnr|throughput|debit|traffic|bitrate|ber|latency|latence/.test(
-      c
-    )
-  );
+  const hasNodeCol = headerCols.some(isNodeColumn);
+  const hasMetricCol = headerCols.some(isMetricColumn);
   const looksLikeCsv =
     headerCols.length >= 3 &&
-    normalizedHeaders.some((c) =>
-      /node|equip|noeud|site|host|link|liaison|rx|tx|rsl|rsrp|rsrq|rssi|snr|sinr|osnr|throughput|debit|traffic|bitrate|ber|latency|latence/.test(
-        c
-      )
-    ) &&
+    (hasNodeCol || hasMetricCol || headerCols.some((c) => /node|equip|noeud|site|host|link|liaison/.test(normalizeColumnKey(c)))) &&
     !firstLine.includes('=');
 
   if (requireCsv) {
@@ -1354,7 +1284,7 @@ export function runLogTrainingAgent(options: {
   const forecastMinutes = Array.from({ length: numSteps }, (_, i) => Math.round((horizonMinutes * (i + 1)) / numSteps));
   const criticalMetrics = ['throughput_mbps', 'tx_power_dbm', 'rx_power_dbm', 'snr_db', 'ber', 'latency_ms'];
 
-  const nodeForecasts: NodeForecastSeries[] = nodeIds.map((nid, idx) => {
+  const nodeForecasts: NodeForecastSeries[] = nodeIds.map((nid) => {
     const rows = byNode.get(nid)!;
     const latest = rows[rows.length - 1];
     const cap = Math.max(latest.capacity_mbps, 1);

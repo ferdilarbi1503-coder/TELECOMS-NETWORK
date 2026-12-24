@@ -5,6 +5,7 @@ import type { FadeRiskLink, FadeRiskResponse, FadeRiskState, HealthLevel } from 
 import { fr, signedFr } from '../utils/labels';
 import { dayHhmm } from './ForecastChart';
 import { GLYPH, NetworkMap, NIGHT, type MapNode } from './NetworkMap';
+import { errorText } from '../utils/errors';
 
 const STATE: Record<FadeRiskState, { level: HealthLevel; label: string; cls: string }> = {
   alerte: { level: 'critique', label: 'Alerte de chute', cls: 'text-red-700 font-semibold' },
@@ -81,7 +82,7 @@ export function FadeRiskView({ refreshKey }: { refreshKey: string }) {
         setData(await res.json());
         setError(null);
       } catch (err) {
-        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Erreur réseau');
+        if (!controller.signal.aborted) setError(errorText(err, 'Erreur réseau'));
       }
     }, at ? 120 : 0);
     return () => {

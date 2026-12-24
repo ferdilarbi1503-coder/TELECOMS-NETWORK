@@ -10,12 +10,11 @@ import type {
   SheetKind,
 } from '../../shared/types.js';
 import {
-  MEASUREMENT_ALIASES,
   mapRawObjectToEntry,
-  normalizeColumnKey,
   parseValueWithUnit,
   pickField,
 } from './logTrainingAgent.js';
+import { MEASUREMENT_ALIASES, normalizeColumnKey } from '../../shared/columns.js';
 import {
   detectEquipment,
   nodeKey,

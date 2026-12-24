@@ -15,6 +15,7 @@ import type {
 } from '../../shared/types';
 import { HEALTH_META, TECH_LABELS, dateTime, signedFr } from '../utils/labels';
 import { MeasureChart, formatMeasure } from './MeasureChart';
+import { errorText } from '../utils/errors';
 
 const COLUMNS: { metric: UsualMetric; label: string }[] = [
   { metric: 'tx_power_dbm', label: 'Tx (dBm)' },
@@ -99,7 +100,7 @@ function EquipmentSheet({
         setAlarms(((await a.json()) as AlarmsResponse).alarms);
         setError(null);
       } catch (err) {
-        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Erreur réseau');
+        if (!controller.signal.aborted) setError(errorText(err, 'Erreur réseau'));
       }
     })();
     return () => controller.abort();
@@ -236,7 +237,7 @@ export function EquipmentView({
         setInventory(await res.json());
         setError(null);
       } catch (err) {
-        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Erreur réseau');
+        if (!controller.signal.aborted) setError(errorText(err, 'Erreur réseau'));
       }
     })();
     return () => controller.abort();

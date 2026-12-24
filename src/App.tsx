@@ -51,6 +51,7 @@ import {
   isExcelFile,
   postExcelUpload,
 } from './utils/excelUpload';
+import { errorText } from './utils/errors';
 
 type TabId = 'overview' | 'supervision' | 'energy' | 'security' | 'equipment' | 'agent2' | 'sources' | 'agent3' | 'forecast' | 'fade' | 'prediction';
 
@@ -150,7 +151,7 @@ export default function App() {
       setPipeline(pipeData);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur réseau');
+      setError(errorText(err, 'Erreur réseau'));
     } finally {
       setLoading(false);
     }
@@ -170,6 +171,12 @@ export default function App() {
     }
   }, []);
 
+  /** The AI summary describes the data it was written for: drop it when they are replaced or completed. */
+  const clearAiBrief = () => {
+    setAiBrief(null);
+    setAiError(null);
+  };
+
   const handleRunFullPipeline = async () => {
     setIsBusy(true);
     setError(null);
@@ -183,7 +190,7 @@ export default function App() {
       const data: FullPipelineResult = await res.json();
       setPipeline(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur pipeline');
+      setError(errorText(err, 'Erreur pipeline'));
     } finally {
       setIsBusy(false);
     }
@@ -209,9 +216,10 @@ export default function App() {
         return { ok: false, error: msg };
       }
       setPipeline(data as FullPipelineResult);
+      clearAiBrief();
       return { ok: true, data: data as FullPipelineResult };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Erreur import CSV.';
+      const msg = errorText(err, 'Erreur import CSV.');
       return { ok: false, error: msg };
     } finally {
       setIsBusy(false);
@@ -230,6 +238,7 @@ export default function App() {
       if (res.ok) {
         const { import_report: _r, pipeline_updated: _u, ...snapshot } = res.data;
         setPipeline(snapshot);
+        clearAiBrief();
         setExcelImportCount((n) => n + 1);
       }
       return res;
@@ -325,6 +334,7 @@ export default function App() {
         agent3: data.agent3,
       };
       setPipeline(nextPipeline);
+      clearAiBrief();
       return {
         ok: true,
         data: nextPipeline,
@@ -332,7 +342,7 @@ export default function App() {
         liveAlarmApiConfigured: Boolean(data.live_alarm_api_configured),
       };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Erreur injection logs d’équipements.';
+      const msg = errorText(err, 'Erreur injection logs d’équipements.');
       return { ok: false, error: msg };
     } finally {
       setIsBusy(false);
@@ -351,7 +361,7 @@ export default function App() {
       if (!res.ok) throw new Error('Échec du calcul des prédictions');
       setPipeline(await res.json());
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur ré-entraînement');
+      setError(errorText(err, 'Erreur ré-entraînement'));
     } finally {
       setIsBusy(false);
     }
@@ -370,7 +380,7 @@ export default function App() {
       const data: Pick<FullPipelineResult, 'agent2' | 'agent3'> = await res.json();
       setPipeline((prev) => (prev ? { ...prev, ...data } : prev));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur simulation théorique');
+      setError(errorText(err, 'Erreur simulation théorique'));
     } finally {
       setIsBusy(false);
     }
@@ -389,7 +399,7 @@ export default function App() {
       if (!res.ok) throw new Error(data.error || 'Échec de la mise à jour des seuils');
       setPipeline((prev) => (prev ? { ...prev, agent3: data.agent3 } : prev));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur seuils');
+      setError(errorText(err, 'Erreur seuils'));
     } finally {
       setIsBusy(false);
     }
@@ -406,7 +416,7 @@ export default function App() {
       }
       setAiBrief(data as GeminiAgentBrief);
     } catch (err) {
-      setAiError(err instanceof Error ? err.message : 'Erreur de la synthèse IA');
+      setAiError(errorText(err, 'Erreur de la synthèse IA'));
     } finally {
       setAiLoading(false);
     }
@@ -607,7 +617,6 @@ export default function App() {
         )}
 
         {pipeline && activeTab === 'supervision' && <SupervisionView refreshKey={supervisionKey} />}
-
 
         {pipeline && activeTab === 'energy' && <EnergyView refreshKey={supervisionKey} />}
 

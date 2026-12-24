@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { AlarmSeverity, AlarmsResponse } from '../../shared/types';
 import { dateTime } from '../utils/labels';
+import { errorText } from '../utils/errors';
 
 const SEVERITY_STYLE: Record<AlarmSeverity, { label: string; className: string }> = {
   critical: { label: 'Critique', className: 'text-red-700 font-semibold' },
@@ -25,7 +26,7 @@ export function AlarmsPanel({ refreshKey }: { refreshKey: string }) {
         setAlarms(await res.json());
         setError(null);
       } catch (err) {
-        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Erreur réseau');
+        if (!controller.signal.aborted) setError(errorText(err, 'Erreur réseau'));
       }
     })();
     return () => controller.abort();

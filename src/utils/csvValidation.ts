@@ -1,3 +1,5 @@
+import { isMetricColumn, isNodeColumn } from '../../shared/columns';
+
 export type CsvValidationResult =
   | {
       ok: true;
@@ -15,15 +17,6 @@ export const MAX_CSV_BYTES = 4_500_000;
 
 export function stripBom(text: string): string {
   return text.replace(/^\uFEFF/, '');
-}
-
-export function normalizeHeaderName(name: string): string {
-  return stripBom(name)
-    .trim()
-    .replace(/^["']|["']$/g, '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
 }
 
 export function detectCsvSeparator(headerLine: string): ',' | ';' | '\t' {
@@ -102,7 +95,6 @@ export function validateCsvClient(file: File, rawContent: string): CsvValidation
 
   const sep = detectCsvSeparator(first);
   const rawCols = splitCsvLine(first, sep);
-  const normalizedCols = rawCols.map(normalizeHeaderName);
 
   if (rawCols.length < 3 || first.includes('=')) {
     return {
@@ -111,24 +103,14 @@ export function validateCsvClient(file: File, rawContent: string): CsvValidation
     };
   }
 
-  const hasNodeCol = normalizedCols.some((c) =>
-    /^(node|node_?id|equipment|equipment_?id|equipement|equipement_?id|noeud|site|host|link|link_?id|liaison)$/.test(
-      c
-    )
-  );
-  if (!hasNodeCol) {
+  if (!rawCols.some(isNodeColumn)) {
     return {
       ok: false,
       error: `Colonne d’identifiant équipement manquante dans « ${file.name} » (attendu : node_id, node, equipment_id, site, host ou link_id).`,
     };
   }
 
-  const hasMetricCol = normalizedCols.some((c) =>
-    /rx|tx|rsl|rsrp|rsrq|rssi|snr|sinr|osnr|throughput|debit|traffic|bitrate|ber|latency|latence/.test(
-      c
-    )
-  );
-  if (!hasMetricCol) {
+  if (!rawCols.some(isMetricColumn)) {
     return {
       ok: false,
       error: `Aucune colonne de mesure télécoms reconnue dans « ${file.name} » (tx_power_dbm, rx_power_dbm, snr_db, throughput_mbps, ber ou latency_ms).`,

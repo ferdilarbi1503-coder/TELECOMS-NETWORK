@@ -7,6 +7,7 @@ import type {
   SecurityReport,
   SecurityUploadResponse,
 } from '../../shared/types';
+import { errorText } from '../utils/errors';
 
 const SEVERITY_STYLE: Record<SecurityIncident['severity'], string> = {
   critique: 'bg-red-700 text-white',
@@ -54,7 +55,7 @@ export function SecurityView({ refreshKey }: { refreshKey: string }) {
         setResult(await res.json());
         setError(null);
       } catch (err) {
-        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Erreur réseau');
+        if (!controller.signal.aborted) setError(errorText(err, 'Erreur réseau'));
       }
     })();
     return () => controller.abort();
@@ -86,7 +87,7 @@ export function SecurityView({ refreshKey }: { refreshKey: string }) {
       setError(null);
       setReload((n) => n + 1);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur réseau');
+      setError(errorText(err, 'Erreur réseau'));
     } finally {
       if (fileRef.current) fileRef.current.value = '';
     }
@@ -117,9 +118,8 @@ export function SecurityView({ refreshKey }: { refreshKey: string }) {
           },
         };
       });
-      setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur réseau');
+      setError(errorText(err, 'Erreur réseau'));
     } finally {
       setPending(null);
     }
@@ -140,7 +140,7 @@ export function SecurityView({ refreshKey }: { refreshKey: string }) {
         </p>
       </div>
 
-      {error && <div className="bg-red-50 border border-red-200 text-red-800 rounded-md px-4 py-2.5">{error}</div>}
+      {error && <div className="wrap-anywhere bg-red-50 border border-red-200 text-red-800 rounded-md px-4 py-2.5">{error}</div>}
       {notice && <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-md px-4 py-2.5">{notice}</div>}
       {!result && !error && <div className="h-36 bg-white border border-slate-200 rounded-lg animate-pulse" />}
 

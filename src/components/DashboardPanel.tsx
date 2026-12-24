@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { AlarmTimelineBin, DashboardResponse } from '../../shared/types';
 import { fr } from '../utils/labels';
+import { errorText } from '../utils/errors';
 
 type Segment = 'critical' | 'major' | 'minor' | 'other';
 
@@ -156,7 +157,7 @@ export function useDashboard(refreshKey: string) {
         setData(await res.json());
         setError(null);
       } catch (err) {
-        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Erreur réseau');
+        if (!controller.signal.aborted) setError(errorText(err, 'Erreur réseau'));
       }
     })();
     return () => controller.abort();

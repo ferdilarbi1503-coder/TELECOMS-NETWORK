@@ -8,6 +8,7 @@ import type {
 } from '../../shared/types';
 import { fr } from '../utils/labels';
 import { ScientificLineChart } from './Charts';
+import { NumberField } from './NumberField';
 
 // Faisceaux hertziens first, then the radio access generations
 const PRESET_LABELS: Record<TechPresetId, string> = {
@@ -18,6 +19,8 @@ const PRESET_LABELS: Record<TechPresetId, string> = {
   lte_1800: '4G LTE 1800',
   nr_5g_3500: '5G NR 3,5 GHz',
 };
+
+const FIELD = 'w-full px-2.5 py-1.5 font-mono border border-slate-300 rounded-md';
 
 const isMicrowave = (t: TechPresetId) => t === 'microwave_18ghz' || t === 'mmwave_60ghz';
 
@@ -154,107 +157,22 @@ export function Agent2TheoreticalView({
           </h2>
 
           <div className="grid grid-cols-2 gap-3 text-xs">
-            <label className="space-y-1">
-              <span className="text-slate-600 block">Distance (km)</span>
-              <input
-                type="number"
-                step={0.1}
-                min={0.1}
-                value={params.distance_km}
-                onChange={(e) => updateField('distance_km', Math.max(0.1, Number(e.target.value) || 0.1))}
-                className="w-full px-2.5 py-1.5 font-mono border border-slate-300 rounded-md"
-              />
-            </label>
+            <NumberField label="Distance (km)" value={params.distance_km} onChange={(v) => updateField('distance_km', v)} min={0.1} step={0.1} className={FIELD} />
 
-            <label className="space-y-1">
-              <span className="text-slate-600 block">Fréquence (GHz)</span>
-              <input
-                type="number"
-                step={microwave ? 0.5 : 0.1}
-                min={0.4}
-                max={100}
-                value={params.frequency_ghz}
-                onChange={(e) =>
-                  updateField('frequency_ghz', Math.min(100, Math.max(0.4, Number(e.target.value) || 1)))
-                }
-                className="w-full px-2.5 py-1.5 font-mono border border-slate-300 rounded-md"
-              />
-            </label>
+            <NumberField label="Fréquence (GHz)" value={params.frequency_ghz} onChange={(v) => updateField('frequency_ghz', v)} min={0.4} max={100} step={microwave ? 0.5 : 0.1} className={FIELD} />
 
-            <label className="space-y-1">
-              <span className="text-slate-600 block">Bande passante (MHz)</span>
-              <input
-                type="number"
-                step={params.bandwidth_mhz < 5 ? 0.1 : 5}
-                min={0.1}
-                value={params.bandwidth_mhz}
-                onChange={(e) =>
-                  updateField('bandwidth_mhz', Math.max(0.1, Number(e.target.value) || 20))
-                }
-                className="w-full px-2.5 py-1.5 font-mono border border-slate-300 rounded-md"
-              />
-            </label>
+            <NumberField label="Bande passante (MHz)" value={params.bandwidth_mhz} onChange={(v) => updateField('bandwidth_mhz', v)} min={0.1} step={params.bandwidth_mhz < 5 ? 0.1 : 5} className={FIELD} />
 
-            <label className="space-y-1">
-              <span className="text-slate-600 block">Puissance Tx (dBm)</span>
-              <input
-                type="number"
-                step={1}
-                value={params.tx_power_dbm}
-                onChange={(e) => updateField('tx_power_dbm', Number(e.target.value))}
-                className="w-full px-2.5 py-1.5 font-mono border border-slate-300 rounded-md"
-              />
-            </label>
+            <NumberField label="Puissance Tx (dBm)" value={params.tx_power_dbm} onChange={(v) => updateField('tx_power_dbm', v)} step={1} className={FIELD} />
 
-            <label className="space-y-1">
-              <span className="text-slate-600 block">Gain Tx (dBi)</span>
-              <input
-                type="number"
-                step={1}
-                value={params.tx_gain_dbi}
-                onChange={(e) => updateField('tx_gain_dbi', Number(e.target.value))}
-                className="w-full px-2.5 py-1.5 font-mono border border-slate-300 rounded-md"
-              />
-            </label>
+            <NumberField label="Gain Tx (dBi)" value={params.tx_gain_dbi} onChange={(v) => updateField('tx_gain_dbi', v)} step={1} className={FIELD} />
 
-            <label className="space-y-1">
-              <span className="text-slate-600 block">Gain Rx (dBi)</span>
-              <input
-                type="number"
-                step={1}
-                value={params.rx_gain_dbi}
-                onChange={(e) => updateField('rx_gain_dbi', Number(e.target.value))}
-                className="w-full px-2.5 py-1.5 font-mono border border-slate-300 rounded-md"
-              />
-            </label>
+            <NumberField label="Gain Rx (dBi)" value={params.rx_gain_dbi} onChange={(v) => updateField('rx_gain_dbi', v)} step={1} className={FIELD} />
 
-            <label className="space-y-1">
-              <span className="text-slate-600 block">Facteur de bruit NF (dB)</span>
-              <input
-                type="number"
-                step={0.5}
-                min={1}
-                value={params.noise_figure_db}
-                onChange={(e) => updateField('noise_figure_db', Number(e.target.value) || 6)}
-                className="w-full px-2.5 py-1.5 font-mono border border-slate-300 rounded-md"
-              />
-            </label>
+            <NumberField label="Facteur de bruit NF (dB)" value={params.noise_figure_db} onChange={(v) => updateField('noise_figure_db', v)} min={1} step={0.5} className={FIELD} />
 
             {microwave && (
-              <label className="space-y-1">
-                <span className="text-slate-600 block">Pluie (mm/h)</span>
-                <input
-                  type="number"
-                  step={2}
-                  min={0}
-                  max={150}
-                  value={params.rain_rate_mmh}
-                  onChange={(e) =>
-                    updateField('rain_rate_mmh', Math.max(0, Number(e.target.value) || 0))
-                  }
-                  className="w-full px-2.5 py-1.5 font-mono border border-slate-300 rounded-md"
-                />
-              </label>
+              <NumberField label="Pluie (mm/h)" value={params.rain_rate_mmh} onChange={(v) => updateField('rain_rate_mmh', v)} min={0} max={150} step={2} className={FIELD} />
             )}
 
             <label className="space-y-1">
@@ -272,16 +190,7 @@ export function Agent2TheoreticalView({
               </select>
             </label>
 
-            <label className="space-y-1">
-              <span className="text-slate-600 block">Sensibilité Rx (dBm)</span>
-              <input
-                type="number"
-                step={1}
-                value={params.rx_sensitivity_dbm}
-                onChange={(e) => updateField('rx_sensitivity_dbm', Number(e.target.value))}
-                className="w-full px-2.5 py-1.5 font-mono border border-slate-300 rounded-md"
-              />
-            </label>
+            <NumberField label="Sensibilité Rx (dBm)" value={params.rx_sensitivity_dbm} onChange={(v) => updateField('rx_sensitivity_dbm', v)} step={1} className={FIELD} />
           </div>
 
           <div className="space-y-1 text-xs pt-1">
@@ -293,6 +202,7 @@ export function Agent2TheoreticalView({
             </div>
             <input
               type="range"
+              aria-label="Charge du lien"
               min={0.05}
               max={0.96}
               step={0.01}

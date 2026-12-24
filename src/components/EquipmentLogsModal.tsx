@@ -16,6 +16,7 @@ import type {
   EquipmentLogsFeedResponse,
   LogSeverity,
 } from '../../shared/types';
+import { errorText } from '../utils/errors';
 
 const ALL_CONNECTORS: { id: EquipmentLogConnector; label: string }[] = [
   { id: 'nms', label: 'NMS' },
@@ -196,7 +197,7 @@ export function EquipmentLogsModal({ onClose }: { onClose: () => void }) {
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') return;
       setNetworkError(
-        err instanceof Error ? err.message : 'Erreur réseau lors de l’actualisation.'
+        errorText(err, 'Erreur réseau lors de l’actualisation.')
       );
       setConnectionPhase('error');
       setLoading(false);
@@ -282,7 +283,7 @@ export function EquipmentLogsModal({ onClose }: { onClose: () => void }) {
       aria-modal="true"
       aria-labelledby="equipment-logs-modal-title"
     >
-      <div className="bg-white border border-slate-200 rounded-lg w-full max-w-6xl max-h-[90vh] flex flex-col overflow-hidden print-modal-panel">
+      <div className="bg-white border border-slate-200 rounded-lg w-full max-w-6xl max-h-[90vh] flex flex-col overflow-y-auto sm:overflow-hidden print-modal-panel">
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -302,7 +303,7 @@ export function EquipmentLogsModal({ onClose }: { onClose: () => void }) {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 print-hide">
+          <div className="flex flex-wrap items-center gap-2 print-hide">
             <button
               type="button"
               disabled={!feed || feed.entries.length === 0}
@@ -508,7 +509,7 @@ export function EquipmentLogsModal({ onClose }: { onClose: () => void }) {
         </div>
 
         {/* Log Entries Viewport */}
-        <div className="flex-1 overflow-auto bg-white print-expand">
+        <div className="flex-none sm:flex-1 overflow-auto bg-white print-expand">
           {loading && !feed ? (
             <div className="p-6 space-y-2.5">
               {[1, 2, 3, 4, 5].map((k) => (

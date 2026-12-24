@@ -3,12 +3,15 @@ import { RefreshCw, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { formatHorizon } from '../../shared/horizon';
 import { HEALTH_META, PRIORITY_LABELS, TECH_LABELS, fr, signedFr } from '../utils/labels';
 import { AlarmsPanel } from './AlarmsPanel';
+import { NumberField } from './NumberField';
 import type {
   Agent3Result,
   AnomalyThresholds,
   GeminiAgentBrief,
   HealthLevel,
 } from '../../shared/types';
+
+const FIELD = 'w-full px-2 py-1.5 font-mono border border-slate-300 rounded-md';
 
 const statusMeta = (level: HealthLevel) => HEALTH_META[level];
 
@@ -106,106 +109,15 @@ export function Agent3AnomaliesView({
             </span>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-xs">
-            <label className="space-y-1">
-              <span className="text-slate-600 block">Baisse Rx à risque (dB)</span>
-              <input
-                type="number"
-                step={0.5}
-                value={draftTh.rx_delta_risk_db}
-                onChange={(e) => setDraftTh({ ...draftTh, rx_delta_risk_db: Number(e.target.value) })}
-                className="w-full px-2 py-1.5 font-mono border border-slate-300 rounded-md"
-              />
-            </label>
-            <label className="space-y-1">
-              <span className="text-slate-600 block">Baisse Rx critique (dB)</span>
-              <input
-                type="number"
-                step={0.5}
-                value={draftTh.rx_delta_critique_db}
-                onChange={(e) => setDraftTh({ ...draftTh, rx_delta_critique_db: Number(e.target.value) })}
-                className="w-full px-2 py-1.5 font-mono border border-slate-300 rounded-md"
-              />
-            </label>
-            <label className="space-y-1">
-              <span className="text-slate-600 block">Baisse SNR à risque (dB)</span>
-              <input
-                type="number"
-                step={0.5}
-                value={draftTh.snr_delta_risk_db}
-                onChange={(e) => setDraftTh({ ...draftTh, snr_delta_risk_db: Number(e.target.value) })}
-                className="w-full px-2 py-1.5 font-mono border border-slate-300 rounded-md"
-              />
-            </label>
-            <label className="space-y-1">
-              <span className="text-slate-600 block">Charge à risque (0 à 1)</span>
-              <input
-                type="number"
-                step={0.02}
-                min={0.4}
-                max={0.94}
-                value={draftTh.util_risk}
-                onChange={(e) => setDraftTh({ ...draftTh, util_risk: Number(e.target.value) })}
-                className="w-full px-2 py-1.5 font-mono border border-slate-300 rounded-md"
-              />
-            </label>
-            <label className="space-y-1">
-              <span className="text-slate-600 block">Relevés minimum</span>
-              <input
-                type="number"
-                step={1}
-                min={1}
-                max={50}
-                value={draftTh.min_samples_for_categorical}
-                onChange={(e) =>
-                  setDraftTh({ ...draftTh, min_samples_for_categorical: Number(e.target.value) })
-                }
-                className="w-full px-2 py-1.5 font-mono border border-slate-300 rounded-md"
-              />
-            </label>
-            <label className="space-y-1">
-              <span className="text-slate-600 block">Latence à risque (ms)</span>
-              <input
-                type="number"
-                step={1}
-                value={draftTh.latency_risk_ms}
-                onChange={(e) => setDraftTh({ ...draftTh, latency_risk_ms: Number(e.target.value) })}
-                className="w-full px-2 py-1.5 font-mono border border-slate-300 rounded-md"
-              />
-            </label>
-            <label className="space-y-1">
-              <span className="text-slate-600 block">Latence critique (ms)</span>
-              <input
-                type="number"
-                step={1}
-                value={draftTh.latency_critique_ms}
-                onChange={(e) =>
-                  setDraftTh({ ...draftTh, latency_critique_ms: Number(e.target.value) })
-                }
-                className="w-full px-2 py-1.5 font-mono border border-slate-300 rounded-md"
-              />
-            </label>
-            <label className="space-y-1">
-              <span className="text-slate-600 block">Baisse Tx à risque (dB)</span>
-              <input
-                type="number"
-                step={0.5}
-                value={draftTh.tx_delta_risk_db}
-                onChange={(e) => setDraftTh({ ...draftTh, tx_delta_risk_db: Number(e.target.value) })}
-                className="w-full px-2 py-1.5 font-mono border border-slate-300 rounded-md"
-              />
-            </label>
-            <label className="space-y-1">
-              <span className="text-slate-600 block">Charge critique (0 à 1)</span>
-              <input
-                type="number"
-                step={0.02}
-                min={0.5}
-                max={0.99}
-                value={draftTh.util_critique}
-                onChange={(e) => setDraftTh({ ...draftTh, util_critique: Number(e.target.value) })}
-                className="w-full px-2 py-1.5 font-mono border border-slate-300 rounded-md"
-              />
-            </label>
+            <NumberField label="Baisse Rx à risque (dB)" value={draftTh.rx_delta_risk_db} onChange={(v) => setDraftTh({ ...draftTh, rx_delta_risk_db: v })} step={0.5} className={FIELD} />
+            <NumberField label="Baisse Rx critique (dB)" value={draftTh.rx_delta_critique_db} onChange={(v) => setDraftTh({ ...draftTh, rx_delta_critique_db: v })} step={0.5} className={FIELD} />
+            <NumberField label="Baisse SNR à risque (dB)" value={draftTh.snr_delta_risk_db} onChange={(v) => setDraftTh({ ...draftTh, snr_delta_risk_db: v })} step={0.5} className={FIELD} />
+            <NumberField label="Charge à risque (0 à 1)" value={draftTh.util_risk} onChange={(v) => setDraftTh({ ...draftTh, util_risk: v })} min={0.4} max={0.94} step={0.02} className={FIELD} />
+            <NumberField label="Relevés minimum" value={draftTh.min_samples_for_categorical} onChange={(v) => setDraftTh({ ...draftTh, min_samples_for_categorical: v })} min={1} max={50} step={1} className={FIELD} />
+            <NumberField label="Latence à risque (ms)" value={draftTh.latency_risk_ms} onChange={(v) => setDraftTh({ ...draftTh, latency_risk_ms: v })} step={1} className={FIELD} />
+            <NumberField label="Latence critique (ms)" value={draftTh.latency_critique_ms} onChange={(v) => setDraftTh({ ...draftTh, latency_critique_ms: v })} step={1} className={FIELD} />
+            <NumberField label="Baisse Tx à risque (dB)" value={draftTh.tx_delta_risk_db} onChange={(v) => setDraftTh({ ...draftTh, tx_delta_risk_db: v })} step={0.5} className={FIELD} />
+            <NumberField label="Charge critique (0 à 1)" value={draftTh.util_critique} onChange={(v) => setDraftTh({ ...draftTh, util_critique: v })} min={0.5} max={0.99} step={0.02} className={FIELD} />
             <div className="flex items-end">
               <button
                 type="button"

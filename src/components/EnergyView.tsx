@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import { Check, Info, Leaf, Moon, PowerOff, X, Zap } from 'lucide-react';
 import type { EnergyAction, EnergyResponse, TeamDecision } from '../../shared/types';
+import { errorText } from '../utils/errors';
 
 type Filter = 'propositions' | 'toutes';
 
@@ -29,7 +30,7 @@ export function EnergyView({ refreshKey }: { refreshKey: string }) {
         setResult(await res.json());
         setError(null);
       } catch (err) {
-        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Erreur réseau');
+        if (!controller.signal.aborted) setError(errorText(err, 'Erreur réseau'));
       }
     })();
     return () => controller.abort();
@@ -63,9 +64,8 @@ export function EnergyView({ refreshKey }: { refreshKey: string }) {
           },
         };
       });
-      setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur réseau');
+      setError(errorText(err, 'Erreur réseau'));
     } finally {
       setPending(null);
     }
@@ -88,7 +88,7 @@ export function EnergyView({ refreshKey }: { refreshKey: string }) {
         </p>
       </div>
 
-      {error && <div className="bg-red-50 border border-red-200 text-red-800 rounded-md px-4 py-2.5">{error}</div>}
+      {error && <div className="wrap-anywhere bg-red-50 border border-red-200 text-red-800 rounded-md px-4 py-2.5">{error}</div>}
       {!result && !error && <div className="h-36 bg-white border border-slate-200 rounded-lg animate-pulse" />}
 
       {result && (

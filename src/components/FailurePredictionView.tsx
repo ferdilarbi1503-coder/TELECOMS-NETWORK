@@ -3,6 +3,7 @@ import { AlertTriangle, Info, TrendingUp } from 'lucide-react';
 import { failureHorizonH, formatHorizon } from '../../shared/horizon';
 import type { FailureClassMetrics, FailureFactor, FailurePredictionResponse, FailureRiskNode } from '../../shared/types';
 import { dateTime, fr } from '../utils/labels';
+import { errorText } from '../utils/errors';
 
 const LEVEL_STYLE: Record<NonNullable<FailureRiskNode['level']>, string> = {
   élevé: 'text-red-700 font-semibold',
@@ -50,7 +51,7 @@ export function FailurePredictionView({ refreshKey, horizonMinutes }: { refreshK
         setResult(await res.json());
         setError(null);
       } catch (err) {
-        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Erreur réseau');
+        if (!controller.signal.aborted) setError(errorText(err, 'Erreur réseau'));
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }

@@ -1,5 +1,6 @@
 import type { ExcelUploadResponse, SheetKind } from '../../shared/types';
 import type { InjectionFeedback } from '../components/SourcesView';
+import { errorText } from './errors';
 
 export const MAX_EXCEL_BYTES = 5 * 1024 * 1024;
 export const SPREADSHEET_ACCEPT =
@@ -78,6 +79,6 @@ export async function postExcelUpload(payload: {
     if (!res.ok) return { ok: false, error: data.error || 'Échec de l’import Excel.' };
     return { ok: true, data: data as ExcelUploadResponse };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'Erreur import Excel.' };
+    return { ok: false, error: errorText(err, 'Erreur import Excel.') };
   }
 }

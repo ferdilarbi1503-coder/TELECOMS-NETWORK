@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ClipboardCheck, Leaf, ShieldCheck } from 'lucide-react';
 import type { OverviewPendingItem, OverviewResponse } from '../../shared/types';
+import { errorText } from '../utils/errors';
 
 type Target = 'security' | 'energy' | 'sources';
 
@@ -110,7 +111,7 @@ export function PendingDecisionsPanel({ refreshKey, onOpen }: { refreshKey: stri
         setData(await res.json());
         setError(null);
       } catch (err) {
-        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Erreur réseau');
+        if (!controller.signal.aborted) setError(errorText(err, 'Erreur réseau'));
       }
     })();
     return () => controller.abort();

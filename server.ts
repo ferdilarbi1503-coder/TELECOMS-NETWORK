@@ -61,6 +61,7 @@ import {
   DEFAULT_ANOMALY_THRESHOLDS,
   runAnomalyDetectionAgent,
 } from './server/agents/anomalyDetectionAgent.js';
+import { loadEnv } from './server/loadEnv.js';
 import { generateGeminiBrief, isGeminiConfigured } from './server/agents/geminiAgent.js';
 import { runFailurePrediction } from './server/agents/failurePredictionAgent.js';
 import { failureHorizonH } from './shared/horizon.js';
@@ -90,6 +91,10 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const PROJECT_ROOT = __dirname.endsWith('dist-server') ? path.resolve(__dirname, '..') : __dirname;
+
+// Before anything below reads process.env
+loadEnv(PROJECT_ROOT);
 
 // ---------------------------------------------------------------------------
 // Multi-Agent Pipeline Initial State
@@ -97,7 +102,7 @@ const __dirname = path.dirname(__filename);
 
 // Loads the real European FH dataset (OpenRainER-CML / Lepida ScpA) by default
 const EUROPEAN_FH_CSV_PATH = path.resolve(
-  __dirname.endsWith('dist-server') ? path.resolve(__dirname, '..') : __dirname,
+  PROJECT_ROOT,
   'data/openrainer_lepida_fh_real.csv'
 );
 const EUROPEAN_FH_SOURCE_NAME =
@@ -124,7 +129,7 @@ function loadEuropeanFhEntries(): {
 
 // Levels of the other links of that network over the same hours: neighbours for the signal-drop risk
 const NETWORK_LEVELS_PATH = path.resolve(
-  __dirname.endsWith('dist-server') ? path.resolve(__dirname, '..') : __dirname,
+  PROJECT_ROOT,
   'data/openrainer_lepida_network.json'
 );
 let networkLevelsCache: NetworkLevels | null | undefined;
@@ -143,7 +148,7 @@ function loadNetworkLevels(): NetworkLevels | null {
 
 // Alarms derived from the same links' measured RSL (August 2022), see scripts/derive_openrainer_alarms.py
 const DEMO_ALARMS_PATH = path.resolve(
-  __dirname.endsWith('dist-server') ? path.resolve(__dirname, '..') : __dirname,
+  PROJECT_ROOT,
   'data/openrainer_lepida_alarms_2022-08.xlsx'
 );
 const DEMO_ALARMS_NOTE =
@@ -173,6 +178,8 @@ const initialEuropeanFh = loadEuropeanFhEntries();
 const initialDemoAlarms = initialEuropeanFh ? loadDemoAlarms() : null;
 let rawLogEntries: EquipmentLogEntry[] =
   initialEuropeanFh?.entries ?? generateSampleEquipmentLogs(42, 48);
+/** Changes with the measurements, alarms or KPIs: what was computed from the previous ones is then stale. */
+let datasetVersion = 0;
 let rawLogContentHint = initialEuropeanFh
   ? fs.readFileSync(EUROPEAN_FH_CSV_PATH, 'utf8').slice(0, 4096)
   : '';
@@ -204,6 +211,8 @@ function replaceDataset(
   // Nothing radio in it: keep the current dataset
   if (entries.length > 0 && scoped.entries.length === 0) return null;
   if (!extras?.fromSnmp && snmpCollector?.running) stopSnmp();
+  datasetVersion++;
+  rawLogContentHint = '';
   currentObservations = observations;
   rawLogEntries = scoped.entries;
   currentAlarms = scoped.alarms;
@@ -228,6 +237,7 @@ function loadOpenRainerDataset(entries: EquipmentLogEntry[]): string[] {
     observations: [...observationsFromEntries(entries), ...(demo?.observations ?? [])],
     alarms: demo?.alarms ?? [],
   });
+  rawLogContentHint = fs.readFileSync(EUROPEAN_FH_CSV_PATH, 'utf8').slice(0, 4096);
   if (demo) alarmSourceNote = DEMO_ALARMS_NOTE;
   return demo ? [DEMO_ALARMS_NOTE] : [];
 }
@@ -276,7 +286,6 @@ function getPipelineSnapshot(): FullPipelineResult {
 // SNMP collection (real time)
 // ---------------------------------------------------------------------------
 
-const PROJECT_ROOT = __dirname.endsWith('dist-server') ? path.resolve(__dirname, '..') : __dirname;
 // Holds communities and SNMPv3 keys: kept out of git (see config/snmp.example.json)
 const SNMP_CONFIG_PATH = process.env.SNMP_CONFIG?.trim()
   ? path.resolve(process.env.SNMP_CONFIG.trim())
@@ -746,6 +755,7 @@ async function startServer() {
       // Alarms, inventory or KPIs only: they complete what is already loaded, so that the
       // files of one export (alarms, inventory, KPIs) can be imported one after the other.
       // A new file of the same kind replaces the previous one.
+      datasetVersion++;
       if (result.kpis.length > 0) {
         // KPI counts of the replaced KPI file must not add up with the new ones
         currentObservations = currentObservations.filter((o) => !o.kpi_samples);
@@ -876,7 +886,7 @@ async function startServer() {
     const last = currentAlarms[currentAlarms.length - 1];
     const key = [
       horizon,
-      agent1State.source_name,
+      datasetVersion,
       currentAlarms.length,
       currentAlarms.filter((a) => a.active).length,
       last?.id ?? '',
@@ -1321,7 +1331,6 @@ async function startServer() {
         archive.entries
       );
       const demoNotes = loadOpenRainerDataset(archive.entries);
-      rawLogContentHint = rawArchive.slice(0, 4096);
       const notice =
         'Aucun connecteur temps réel NMS/SNMP/Syslog n’est configuré sur le serveur (EQUIPMENT_LOGS_API_URL absente). L’archive locale de logs équipements disponible a été réutilisée automatiquement.';
 
@@ -1384,14 +1393,67 @@ async function startServer() {
     });
   });
 
+  const MAX_CHANNELS = 10_000;
+
+  /** Known, numeric link parameters only. */
+  function readTheoreticalParams(value: unknown): { params: Partial<TheoreticalParams> } | { error: string } {
+    if (!value || typeof value !== 'object') return { error: 'Paramètres théoriques invalides.' };
+    const raw = value as Partial<Record<keyof TheoreticalParams, unknown>>;
+    const sanitized: Partial<TheoreticalParams> = {};
+    if (typeof raw.tech_preset === 'string' && Object.hasOwn(TECH_PRESETS, raw.tech_preset)) {
+      sanitized.tech_preset = raw.tech_preset as TheoreticalParams['tech_preset'];
+    }
+    const numKeys: Exclude<keyof TheoreticalParams, 'tech_preset' | 'modulation'>[] = [
+      'frequency_ghz',
+      'distance_km',
+      'bandwidth_mhz',
+      'tx_power_dbm',
+      'tx_gain_dbi',
+      'rx_gain_dbi',
+      'tx_loss_db',
+      'rx_loss_db',
+      'misc_loss_db',
+      'noise_figure_db',
+      'rain_rate_mmh',
+      'rx_sensitivity_dbm',
+      'spectral_efficiency_overhead',
+      'utilization_rho',
+      'packet_size_bytes',
+      'num_channels',
+    ];
+    for (const k of numKeys) {
+      if (raw[k] !== undefined) {
+        const val = Number(raw[k]);
+        if (!Number.isFinite(val)) {
+          return { error: `Valeur numérique invalide pour « ${k} ».` };
+        }
+        sanitized[k] = val;
+      }
+    }
+    if (raw.modulation !== undefined) {
+      const mod = Number(raw.modulation);
+      if (mod === 4 || mod === 16 || mod === 64 || mod === 256 || mod === 1024) {
+        sanitized.modulation = mod;
+      }
+    }
+    // Erlang-B is computed channel by channel: an unbounded count would block the server
+    if (sanitized.num_channels !== undefined) sanitized.num_channels = Math.min(MAX_CHANNELS, Math.max(1, sanitized.num_channels));
+    return { params: sanitized };
+  }
+
   app.post('/api/agents/run-pipeline', (req, res) => {
     const body = req.body as {
       useSample?: boolean;
       useEuropeanFh?: boolean;
       horizonMinutes?: number;
       epochs?: number;
-      theoreticalParams?: Partial<TheoreticalParams>;
+      theoreticalParams?: unknown;
     };
+    const theoretical = body?.theoreticalParams === undefined ? null : readTheoreticalParams(body.theoreticalParams);
+    if (theoretical && 'error' in theoretical) {
+      res.status(400).json({ error: theoretical.error });
+      return;
+    }
 
     if (body?.useEuropeanFh) {
       const eu = loadEuropeanFhEntries();
@@ -1444,7 +1506,7 @@ async function startServer() {
     }
 
     agent2State = runTheoreticalSimAgent(
-      body?.theoreticalParams ?? agent2State.active_params,
+      theoretical?.params ?? agent2State.active_params,
       agent1State
     );
     agent3State = runAnomalyDetectionAgent(agent1State, agent2State, activeThresholds);
@@ -1453,50 +1515,12 @@ async function startServer() {
   });
 
   app.post('/api/agents/theoretical', (req, res) => {
-    const raw = req.body as Partial<Record<keyof TheoreticalParams, unknown>>;
-    if (!raw || typeof raw !== 'object') {
-      res.status(400).json({ error: 'Paramètres théoriques invalides.' });
+    const read = readTheoreticalParams(req.body);
+    if ('error' in read) {
+      res.status(400).json({ error: read.error });
       return;
     }
-    const sanitized: Partial<TheoreticalParams> = {};
-    if (typeof raw.tech_preset === 'string' && Object.hasOwn(TECH_PRESETS, raw.tech_preset)) {
-      sanitized.tech_preset = raw.tech_preset as TheoreticalParams['tech_preset'];
-    }
-    const numKeys: Exclude<keyof TheoreticalParams, 'tech_preset' | 'modulation'>[] = [
-      'frequency_ghz',
-      'distance_km',
-      'bandwidth_mhz',
-      'tx_power_dbm',
-      'tx_gain_dbi',
-      'rx_gain_dbi',
-      'tx_loss_db',
-      'rx_loss_db',
-      'misc_loss_db',
-      'noise_figure_db',
-      'rain_rate_mmh',
-      'rx_sensitivity_dbm',
-      'spectral_efficiency_overhead',
-      'utilization_rho',
-      'packet_size_bytes',
-      'num_channels',
-    ];
-    for (const k of numKeys) {
-      if (raw[k] !== undefined) {
-        const val = Number(raw[k]);
-        if (!Number.isFinite(val)) {
-          res.status(400).json({ error: `Valeur numérique invalide pour « ${k} ».` });
-          return;
-        }
-        sanitized[k] = val;
-      }
-    }
-    if (raw.modulation !== undefined) {
-      const mod = Number(raw.modulation);
-      if (mod === 4 || mod === 16 || mod === 64 || mod === 256 || mod === 1024) {
-        sanitized.modulation = mod;
-      }
-    }
-    agent2State = runTheoreticalSimAgent(sanitized, agent1State);
+    agent2State = runTheoreticalSimAgent(read.params, agent1State);
     agent3State = runAnomalyDetectionAgent(agent1State, agent2State, activeThresholds);
     res.json({ agent2: agent2State, agent3: agent3State });
   });
@@ -1529,9 +1553,7 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = __dirname.endsWith('dist-server')
-      ? path.resolve(__dirname, '../dist')
-      : path.resolve(__dirname, 'dist');
+    const distDir = path.join(PROJECT_ROOT, 'dist');
     app.use(express.static(distDir));
     // SPA fallback for page navigations only; any other method gets a JSON 404
     app.use((req, res) => {
@@ -1539,9 +1561,34 @@ async function startServer() {
         res.status(404).json({ error: `Route inconnue : ${req.method} ${req.originalUrl}` });
         return;
       }
+      // A missing file is an error, not the application page
+      if (path.extname(req.path)) {
+        res.status(404).type('text/plain').send('Fichier introuvable.');
+        return;
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
+
+  // Errors as JSON: the application reads the « error » field of every answer
+  app.use((err: Error & { status?: number }, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    const status = err.status && err.status >= 400 && err.status < 600 ? err.status : 500;
+    if (status >= 500) console.error(`[api] ${req.method} ${req.path} :`, err);
+    res.status(status).json({
+      error:
+        status === 413
+          ? 'Données trop volumineuses (limite 8 Mo par envoi).'
+          : status === 400
+            ? 'Requête illisible : format JSON attendu.'
+            : status > 400 && status < 500
+              ? 'Requête refusée.'
+              : 'Erreur interne du serveur.',
+    });
+  });
 
   // Express 5 calls this callback on listen errors too (e.g. EADDRINUSE)
   app.listen(CONFIG.api.port, CONFIG.api.host, (err?: Error) => {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Play, ScrollText, Square } from 'lucide-react';
 import type { SyslogStatusResponse, SyslogTransportStatus } from '../../shared/types';
+import { errorText } from '../utils/errors';
 
 function formatTime(iso: string | null): string {
   return iso ? `${iso.slice(11, 19)} UTC` : '—';
@@ -57,7 +58,7 @@ export function SyslogPanel({ onActivity }: { onActivity: (key: string) => void 
       if (!res.ok) throw new Error('État de la réception syslog indisponible.');
       apply(await res.json());
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur réseau');
+      setError(errorText(err, 'Erreur réseau'));
     }
   }, [apply]);
 
@@ -81,7 +82,7 @@ export function SyslogPanel({ onActivity }: { onActivity: (key: string) => void 
       }
       apply(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur réseau');
+      setError(errorText(err, 'Erreur réseau'));
     } finally {
       setBusy(false);
     }

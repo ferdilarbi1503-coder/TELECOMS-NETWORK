@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Activity, AlertTriangle, Gauge, Info, Radar, RadioTower, Wrench } from 'lucide-react';
 import type { SupervisedNode, SupervisionResponse } from '../../shared/types';
 import { fr, signedFr } from '../utils/labels';
+import { errorText } from '../utils/errors';
 
 type Filter = 'toutes' | 'degradation' | 'congestion' | 'brouillage';
 
@@ -102,7 +103,7 @@ export function SupervisionView({ refreshKey }: { refreshKey: string }) {
         setResult(await res.json());
         setError(null);
       } catch (err) {
-        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Erreur réseau');
+        if (!controller.signal.aborted) setError(errorText(err, 'Erreur réseau'));
       }
     })();
     return () => controller.abort();

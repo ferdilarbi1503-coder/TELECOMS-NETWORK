@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Play, Radio, Square } from 'lucide-react';
 import type { SnmpStatusResponse } from '../../shared/types';
+import { errorText } from '../utils/errors';
 
 const FIELD_LABELS: Record<string, string> = {
   throughput_mbps: 'débit',
@@ -71,7 +72,7 @@ export function SnmpPanel({ onAnalysis, onActivity }: { onAnalysis: () => void; 
       if (!res.ok) throw new Error('État SNMP indisponible.');
       apply(await res.json());
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur réseau');
+      setError(errorText(err, 'Erreur réseau'));
     }
   }, [apply]);
 
@@ -95,7 +96,7 @@ export function SnmpPanel({ onAnalysis, onActivity }: { onAnalysis: () => void; 
       }
       apply(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur réseau');
+      setError(errorText(err, 'Erreur réseau'));
     } finally {
       setBusy(false);
     }

@@ -4,6 +4,7 @@ import { formatHorizon } from '../../shared/horizon';
 import type { Agent1Result, RxForecastResponse, RxLevelState } from '../../shared/types';
 import { ThroughputForecast } from './ThroughputForecast';
 import { ForecastChart, dayHhmm, dbm } from './ForecastChart';
+import { errorText } from '../utils/errors';
 
 const db = (v: number) => v.toFixed(2).replace('.', ',');
 const signed = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1).replace('.', ',')}`;
@@ -33,7 +34,7 @@ export function useForecast(refreshKey: string, node: string | null) {
         setData(await res.json());
         setError(null);
       } catch (err) {
-        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Erreur réseau');
+        if (!controller.signal.aborted) setError(errorText(err, 'Erreur réseau'));
       }
     })();
     return () => controller.abort();

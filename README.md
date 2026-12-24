@@ -33,7 +33,7 @@ NODE_ENV=production npm start   # sert le build de production
 
 ## Configuration
 
-Copier `.env.example` en `.env`. Toutes les variables sont facultatives :
+Copier `.env.example` en `.env`, à la racine du projet : le serveur lit ce fichier au démarrage. Une variable déjà définie dans le terminal reste prioritaire. Toutes les variables sont facultatives :
 
 | Variable | Effet |
 |---|---|
