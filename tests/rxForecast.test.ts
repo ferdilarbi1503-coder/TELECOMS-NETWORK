@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import type { EquipmentLogEntry } from '../shared/types.js';
-import { checkRxModel, predictRxChange, replayRx, rxFeatures, type RxSample } from '../server/agents/rxForecast.js';
+import { checkRxModel, predictRxChange, recentMisses, replayRx, rxFeatures, rxWidening, widenReplays, type RxSample } from '../server/agents/rxForecast.js';
 import { RX_FORECAST } from '../server/agents/rxForecastWeights.js';
 import { buildRxForecast, rxLevelState } from '../server/agents/rxForecastReport.js';
 import { parseEquipmentLogContent, runLogTrainingAgent } from '../server/agents/logTrainingAgent.js';
@@ -96,6 +96,26 @@ test('Replay: a past forecast uses earlier samples only', () => {
   assert.equal(full[0].t, T0 + (71 + 12) * 5 * 60_000, 'first forecast after 6 h, for one hour later');
 });
 
+test('Error range: opens after recent misses, stays as learnt on calm links', () => {
+  const calm = [replayRx(series(300, (i) => -40 + (i % 2) * 0.1), 60)];
+  assert.deepEqual(widenReplays(calm), calm, 'nothing to add');
+
+  // Calm for 16 h, then swings of 25 dB
+  const storm = (i: number) => (i < 200 ? -40 : -40 - 25 * Math.abs(Math.sin(i / 5)));
+  const learnt = [replayRx(series(300, storm), 60)];
+  const wide = widenReplays(learnt);
+  const inside = (r: typeof wide) => r[0].filter((p) => p.made > T0 + 224 * 300_000).map((p) => p.measured >= p.low && p.measured <= p.high);
+  const share = (r: typeof wide) => inside(r).filter(Boolean).length / inside(r).length;
+  assert.ok(share(wide) > share(learnt) + 0.2, `${share(learnt)} -> ${share(wide)}`);
+  wide[0].forEach((p, i) => assert.equal(p.predicted, learnt[0][i].predicted, 'the forecast itself does not move'));
+
+  // Only what was measured when the forecast was made may count
+  const now = T0 + 220 * 300_000;
+  const misses = recentMisses(learnt);
+  assert.equal(rxWidening(misses, now), rxWidening(misses.filter((m) => m.t <= now), now));
+  assert.equal(rxWidening(misses.slice(0, 5), now), null, 'too few to tell');
+});
+
 test('Forecast report on the real links: predicted values next to measured ones', () => {
   const { entries } = parseEquipmentLogContent(fs.readFileSync('data/openrainer_lepida_fh_real.csv', 'utf8'), 'openrainer.csv');
   const r = buildRxForecast('openrainer', entries, 60, 'FH-LEPIDA-275');
@@ -104,6 +124,9 @@ test('Forecast report on the real links: predicted values next to measured ones'
   const s = r.scores[r.horizons_min.indexOf(60)];
   // Same figures as an independent numpy replay of the source file
   assert.deepEqual([s.loaded?.n, s.loaded?.rmse_model_db, s.loaded?.rmse_persistence_db], [2412, 8.55, 9.62]);
+  assert.ok(s.loaded!.coverage_pct >= 74, `range holds ${s.loaded!.coverage_pct} % in the storm`);
+  const day = buildRxForecast('openrainer', entries, 1440);
+  assert.ok(day.widening_db > 5, 'a horizon too long to verify keeps the widening of the shorter ones');
   assert.ok(r.links.every((l) => l.steps.every((x) => x !== null && x.low_dbm <= x.rx_dbm + 0.5 && x.high_dbm >= x.rx_dbm - 0.5)));
 
   assert.equal(r.detail?.node_id, 'FH-LEPIDA-275');

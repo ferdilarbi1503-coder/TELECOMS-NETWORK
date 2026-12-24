@@ -130,6 +130,8 @@ export function rxErrorBand(features: number[], minutes: number): [number, numbe
 }
 
 export interface RxReplayPoint {
+  /** When the forecast was made. */
+  made: number;
   /** When the level was measured; the forecast was made `minutes` earlier. */
   t: number;
   measured: number;
@@ -163,9 +165,54 @@ export function replayRx(samples: RxSample[], minutes: number): RxReplayPoint[] 
     const band = f && rxErrorBand(f, minutes);
     if (change === null || !band) continue;
     const predicted = samples[i].rx + change;
-    out.push({ t: samples[k].t, measured: samples[k].rx, predicted, low: predicted + band[0], high: predicted + band[1], origin: samples[i].rx });
+    out.push({ made: samples[i].t, t: samples[k].t, measured: samples[k].rx, predicted, low: predicted + band[0], high: predicted + band[1], origin: samples[i].rx });
   }
   return out;
+}
+
+const RECENT_MS = 2 * 3_600_000;
+const MIN_RECENT = 20;
+
+/** Latest verified forecasts of all the links, and how far each measurement fell outside its range (negative inside). */
+export function recentMisses(replays: RxReplayPoint[][]): { t: number; miss: number }[] {
+  return replays
+    .flat()
+    .map((p) => ({ t: p.t, miss: Math.max(p.low - p.measured, p.measured - p.high) }))
+    .sort((a, b) => a.t - b.t);
+}
+
+/**
+ * dB to add on each side of the learnt range: what would have made it hold 80 % of the forecasts
+ * verified in the last 2 h, on all the links. Zero on calm days; it opens the range in a storm.
+ * Only measurements made up to `now` count; null when too few forecasts could be verified.
+ */
+export function rxWidening(misses: { t: number; miss: number }[], now: number): number | null {
+  const first = (after: number) => {
+    let lo = 0;
+    let hi = misses.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (misses[mid].t > after) hi = mid;
+      else lo = mid + 1;
+    }
+    return lo;
+  };
+  const recent = misses.slice(first(now - RECENT_MS - 1), first(now)).map((m) => m.miss).sort((a, b) => a - b);
+  if (recent.length < MIN_RECENT) return null;
+  return Math.max(0, recent[Math.ceil(recent.length * 0.8) - 1]);
+}
+
+/** The same forecasts, each with the range as it would have been widened when it was made. */
+export function widenReplays(replays: RxReplayPoint[][]): RxReplayPoint[][] {
+  const misses = recentMisses(replays);
+  const at = new Map<number, number>();
+  return replays.map((points) =>
+    points.map((p) => {
+      let w = at.get(p.made);
+      if (w === undefined) at.set(p.made, (w = rxWidening(misses, p.made) ?? 0));
+      return { ...p, low: p.low - w, high: p.high + w };
+    })
+  );
 }
 
 export function scoreReplay(points: RxReplayPoint[]): RxCheck | null {
@@ -176,7 +223,11 @@ export function scoreReplay(points: RxReplayPoint[]): RxCheck | null {
 
 /** Model against "the level does not change" on the loaded data; null when it is too short. */
 export function checkRxModel(series: RxSample[][], minutes: number): RxCheck | null {
-  const check = scoreReplay(series.flatMap((s) => replayRx(s, minutes)));
+  return checkReplay(series.flatMap((s) => replayRx(s, minutes)));
+}
+
+export function checkReplay(points: RxReplayPoint[]): RxCheck | null {
+  const check = scoreReplay(points);
   return check && check.n >= MIN_CHECK ? check : null;
 }
 

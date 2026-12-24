@@ -9,17 +9,20 @@ import type {
 import { clampHorizon, formatHorizon } from '../../shared/horizon.js';
 import { inferTechFromNodeId } from './logTrainingAgent.js';
 import {
-  checkRxModel,
+  checkReplay,
   inTrainedBand,
   predictRxChange,
+  recentMisses,
   replayRx,
   rxErrorBand,
   rxFeatures,
   rxHorizon,
   rxModelAccepted,
   rxSamples,
+  rxWidening,
   scoreReplay,
   usualValue,
+  widenReplays,
   type RxReplayPoint,
   type RxSample,
 } from './rxForecast.js';
@@ -51,11 +54,11 @@ export function rxLevelState(rx: number, reference: number, floor: number, limit
 const coverage = (points: RxReplayPoint[]) =>
   Math.round((points.filter((p) => p.measured >= p.low && p.measured <= p.high).length / points.length) * 100);
 
-function stepAt(rx: number, features: number[], minutes: number): RxForecastStep | null {
+function stepAt(rx: number, features: number[], minutes: number, widening: number): RxForecastStep | null {
   const change = predictRxChange(features, minutes);
   const band = rxErrorBand(features, minutes);
   if (change === null || !band) return null;
-  return { minutes, rx_dbm: r2(rx + change), low_dbm: r2(rx + change + band[0]), high_dbm: r2(rx + change + band[1]) };
+  return { minutes, rx_dbm: r2(rx + change), low_dbm: r2(rx + change + band[0] - widening), high_dbm: r2(rx + change + band[1] + widening) };
 }
 
 interface Link {
@@ -102,8 +105,24 @@ export function buildRxForecast(
     links.push({ id, samples, features, trainedBand: inTrainedBand(latest.frequency_ghz), floor: rxFloorDbm('microwave_18ghz', latest.modulation) });
   }
 
-  const replays = new Map(links.map((l) => [l.id, replayRx(l.samples, horizon)]));
-  const checks = new Map(shownHorizons.map((m) => [m, checkRxModel(links.map((l) => l.samples), m)]));
+  const learnt = new Map(shownHorizons.map((m) => [m, links.map((l) => replayRx(l.samples, m))]));
+  const misses = new Map([...learnt].map(([m, r]) => [m, recentMisses(r)]));
+  const widened = new Map([...learnt].map(([m, r]) => [m, widenReplays(r)]));
+  const replays = new Map(links.map((l, i) => [l.id, widened.get(horizon)![i]]));
+  const checks = new Map([...learnt].map(([m, r]) => [m, checkReplay(r.flat())]));
+  /**
+   * Measured at the horizons shown, in a straight line between them (none for a forecast of 0 min).
+   * A horizon too long to be verified on the loaded data takes the value of the one before it.
+   */
+  const wideningAt = (now: number) => {
+    const known = [[0, 0]];
+    for (const m of shownHorizons) known.push([m, rxWidening(misses.get(m)!, now) ?? known[known.length - 1][1]]);
+    return (minutes: number) => {
+      const i = Math.max(1, known.findIndex(([m]) => m >= minutes));
+      const [[m0, w0], [m1, w1]] = [known[i - 1], known[i]];
+      return w0 + ((minutes - m0) / (m1 - m0)) * (w1 - w0);
+    };
+  };
   const accepted = (l: Link, minutes: number) => rxModelAccepted(checks.get(minutes) ?? null, l.trainedBand);
 
   const scores = shownHorizons.map((minutes): RxForecastScore => {
@@ -116,7 +135,7 @@ export function buildRxForecast(
         n: check.n,
         rmse_model_db: r2(check.rmse_model),
         rmse_persistence_db: r2(check.rmse_persistence),
-        coverage_pct: coverage(links.flatMap((l) => (minutes === horizon ? replays.get(l.id)! : replayRx(l.samples, minutes)))),
+        coverage_pct: coverage(widened.get(minutes)!.flat()),
       },
       test: {
         rmse_model_db: r2(h.rmse_test),
@@ -142,7 +161,8 @@ export function buildRxForecast(
     const last = l.samples[l.samples.length - 1];
     // A link with a forecast always has the 6 h needed
     const reference = usualValue(l.samples.map((s) => ({ t: s.t, v: s.rx }))) ?? last.rx;
-    const steps = shownHorizons.map((m) => (accepted(l, m) ? stepAt(last.rx, l.features, m) : null));
+    const widening = wideningAt(last.t);
+    const steps = shownHorizons.map((m) => (accepted(l, m) ? stepAt(last.rx, l.features, m, widening(m)) : null));
     const at = steps[shownHorizons.indexOf(horizon)];
     const score = scoreReplay(replays.get(l.id)!);
     return {
@@ -170,13 +190,14 @@ export function buildRxForecast(
     model: { source: RX_FORECAST.source, links: RX_FORECAST.links },
     limits,
     scores,
+    widening_db: r2(links.length > 0 ? wideningAt(Math.max(...links.map((l) => l.samples[l.samples.length - 1].t)))(horizon) : 0),
     links: rows,
     without_forecast: [...without].map(([reason, nodes]) => ({ reason, nodes })),
-    detail: shown ? detailOf(shown, replays.get(shown.id)!, horizon) : null,
+    detail: shown ? detailOf(shown, replays.get(shown.id)!, horizon, wideningAt(shown.samples[shown.samples.length - 1].t)) : null,
   };
 }
 
-function detailOf(l: Link, replay: RxReplayPoint[], horizon: number): RxForecastResponse['detail'] {
+function detailOf(l: Link, replay: RxReplayPoint[], horizon: number, widening: (minutes: number) => number): RxForecastResponse['detail'] {
   const last = l.samples[l.samples.length - 1];
   // A point every 5 min, or 48 points for long horizons, ending exactly at the chosen one
   const n = Math.min(48, Math.max(1, Math.round(horizon / 5)));
@@ -192,7 +213,7 @@ function detailOf(l: Link, replay: RxReplayPoint[], horizon: number): RxForecast
       high_dbm: r2(p.high),
     })),
     forecast: minutes.flatMap((m) => {
-      const s = stepAt(last.rx, l.features, m);
+      const s = stepAt(last.rx, l.features, m, widening(m));
       return s ? [{ ...s, t: iso(last.t + m * 60_000) }] : [];
     }),
   };

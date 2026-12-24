@@ -237,6 +237,8 @@ export interface RxForecastResponse {
   /** Drops below the usual level that count as « à risque » and « critique ». */
   limits: { risk_db: number; critique_db: number };
   scores: RxForecastScore[];
+  /** Added on each side of the learnt error range now, from the forecasts verified in the last 2 h. */
+  widening_db: number;
   links: RxForecastLink[];
   /** Links and radio equipment without a forecast, grouped by reason. */
   without_forecast: { reason: string; nodes: string[] }[];

@@ -268,8 +268,10 @@ export function ForecastView({ refreshKey, agent1, initialNode }: { refreshKey: 
           </li>
           <li>Erreur : écart quadratique moyen (RMSE) entre valeur prédite et valeur mesurée. « Sans modèle » suppose que le niveau ne change pas.</li>
           <li>
-            La marge vise 80 % des mesures.
-            {loaded && loaded.coverage_pct < 75 && ` Sur les données chargées, elle n’en contient que ${loaded.coverage_pct} % à +${hz} : elle est trop étroite pendant une tempête.`}
+            La marge vise 80 % des mesures. Elle s’élargit quand les prédictions vérifiées dans les 2 dernières heures se sont trompées, par exemple pendant une tempête
+            {data.widening_db >= 0.1 ? ` : en ce moment, de ${db(data.widening_db)} dB de chaque côté à +${hz}.` : '.'}
+            {loaded && loaded.coverage_pct < 75 && ` Sur les données chargées, elle contient ${loaded.coverage_pct} % des mesures à +${hz} : elle reste trop étroite au début d’une tempête.`}
+            {' '}Les chiffres du test portent sur la marge sans élargissement.
           </li>
           <li>Le modèle ne connaît pas la météo : il n’annonce pas une averse avant que le niveau commence à baisser. Il prévoit surtout le retour à la normale.</li>
           <li>Source d’apprentissage : {data.model.source}. Une prédiction n’utilise que les mesures antérieures à l’heure où elle est faite.</li>

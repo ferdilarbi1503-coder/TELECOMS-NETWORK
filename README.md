@@ -252,7 +252,17 @@ Pour les faisceaux hertziens, l'agent 1 prévoit le niveau reçu jusqu'à la dur
 
 Une prédiction passée est recalculée avec les seules mesures antérieures à l'heure où elle aurait été faite. Sur le jeu de démonstration, 2 412 prédictions à 60 min sont vérifiées : 8,55 dB d'erreur (RMSE), contre 9,62 dB si le niveau ne change pas. Ces 12 liaisons sont très perturbées, d'où une erreur plus forte que sur les jours de test. Une partie de ces heures (18 août) appartient à la période de validation, qui a servi à retenir les horizons, mais aucune n'a servi à l'apprentissage.
 
-**Marge d'erreur.** Elle est apprise à partir des erreurs sur les jours d'apprentissage (quantiles 10 % et 90 %), selon l'état de la liaison : calme, peu agitée, agitée ou en évanouissement. Elle contient 79 à 87 % des mesures des jours de test selon la durée, mais seulement 56 % à 60 min sur le jeu de démonstration : elle est trop étroite pendant une tempête.
+**Marge d'erreur.** Elle est apprise à partir des erreurs sur les jours d'apprentissage (quantiles 10 % et 90 %), selon l'état de la liaison : calme, peu agitée, agitée ou en évanouissement. Seule, cette marge est trop étroite pendant une tempête. L'application l'élargit donc de chaque côté selon les erreurs récentes : elle ajoute ce qu'il aurait fallu pour contenir 80 % des prédictions vérifiées dans les 2 dernières heures, toutes liaisons confondues. L'ajout est nul ou très faible par temps calme. Il faut au moins 20 prédictions vérifiées ; une durée trop longue pour être vérifiée reprend l'ajout de la durée plus courte.
+
+Part des mesures contenues dans la marge (80 % visés) :
+
+| Durée | Jours de test, sans / avec élargissement | Tempête du 19 août, 141 liaisons | Jeu de démonstration, 12 liaisons |
+|---|---|---|---|
+| 1 h | 79 % / 82 % | 63 % / 83 % | 56 % / 75 % |
+| 3 h | 80 % / 82 % | 65 % / 84 % | 48 % / 68 % |
+| 6 h | 81 % / 82 % | 67 % / 88 % | 42 % / 57 % |
+
+À 1 h, la largeur moyenne passe de 1,0 à 1,1 dB les jours de test, et de 1,8 à 3,5 dB pendant la tempête. L'élargissement réagit à la tempête, il ne l'annonce pas : la marge reste trop étroite au début, et sur le jeu de démonstration aux durées longues. La fenêtre de 2 h a été choisie en comparant 2 h et 6 h sur ces mêmes périodes : ces chiffres sont donc légèrement optimistes.
 
 **Erreur selon la durée** (RMSE en dB, jours de test) :
 
