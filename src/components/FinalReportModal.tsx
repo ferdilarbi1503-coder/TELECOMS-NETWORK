@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, Download, FileSpreadsheet, FileText, Printer, X } from 'lucide-react';
+import { PRIORITY_LABELS } from '../utils/labels';
+import { formatHorizon } from '../../shared/horizon';
 import type { DashboardResponse, FullPipelineResult, GeminiAgentBrief, HealthLevel } from '../../shared/types';
 
 const SEVERITY_ROWS = [
@@ -158,16 +160,6 @@ export function FinalReportModal({
       );
     }
 
-    const txMismatchCount = agent3.assessments.filter((a) => {
-      const txD = a.deltas.find((d) => d.metric === 'tx_power_dbm');
-      return txD && txD.delta !== null && txD.delta <= -3.5;
-    }).length;
-    if (txMismatchCount >= Math.max(2, Math.ceil(agent3.counts.total * 0.6))) {
-      comments.push(
-        `Attention biais de référence possible : ${txMismatchCount}/${agent3.counts.total} équipements présentent un écart Tx ≤ −3,5 dB par rapport au preset générique (${sim.expected_tx_dbm} dBm). Vérifiez la puissance nominale réelle constructeur avant de conclure à une panne matérielle.`
-      );
-    }
-
     if (sim.saturation_warning) {
       comments.push(
         `Saturation théorique M/M/1 détectée sur le scénario de référence (ρ ≥ 0,985) : la latence réelle diverge rapidement au-delà de ce point.`
@@ -183,7 +175,7 @@ export function FinalReportModal({
 
     if (agent3.counts.uncertain > 0) {
       comments.push(
-        `${agent3.counts.uncertain}/${agent3.counts.total} équipement(s) sont marqués « incertain » (données insuffisantes ou KPI critiques absents). Évitez toute intervention lourde sans confirmation télémétrique.`
+        `${agent3.counts.uncertain}/${agent3.counts.total} équipement(s) sont marqués « incertain » (niveau habituel inconnu, faute d’environ 6 h de mesures). Évitez toute intervention lourde sans confirmation télémétrique.`
       );
     }
 
@@ -211,7 +203,7 @@ export function FinalReportModal({
       list.push({
         category: 'Prévention des dérives',
         priority: 'Priorité 2',
-        text: `Surveiller de près les ${agent3.counts.risk} lien(s) en état « Risk » (tendance Rx/SNR/latence) et planifier une vérification préventive (pointage antenne, filtrage interférences ou délestage du trafic) avant passage en critique.`,
+        text: `Surveiller de près les ${agent3.counts.risk} lien(s) à risque (tendance Rx/SNR/latence) et planifier une vérification préventive (pointage antenne, filtrage interférences ou délestage du trafic) avant passage en critique.`,
       });
     }
 
@@ -219,7 +211,7 @@ export function FinalReportModal({
       list.push({
         category: 'Qualité télémétrique',
         priority: 'Priorité 2',
-        text: `Compléter la collecte sur les ${agent3.counts.uncertain} équipement(s) incertains en ajoutant les compteurs manquants (SNR/CINR, débit, BER, latence, température) et au moins ${agent3.thresholds_used.min_samples_for_categorical} relevés chronologiques par lien.`,
+        text: `Compléter la collecte sur les ${agent3.counts.uncertain} équipement(s) incertains : environ 6 h de mesures par lien sont nécessaires pour connaître son niveau habituel.`,
       });
     }
 
@@ -307,9 +299,9 @@ export function FinalReportModal({
       '## 5. Conseils & plan d’action recommandé',
       ...recommendations.map((r) => `- **[${r.priority} — ${r.category}]** ${r.text}`),
       '',
-      '### Actions NMS prioritaires',
+      '### Actions prioritaires',
       ...agent3.top_actions.slice(0, 8).map(
-        (act) => `- **${act.node_id}** (${act.priority}) : ${act.action} — \`${act.command}\``
+        (act) => `- **${act.node_id}** (${PRIORITY_LABELS[act.priority]}) : ${act.action}`
       )
     );
 
@@ -357,7 +349,7 @@ export function FinalReportModal({
 
   const handleExportCsv = () => {
     const rows: string[][] = [
-      ['section', 'cle_ou_equipement', 'etat_ou_valeur', 'incertitude_ou_detail', 'score', 'cause_ou_commentaire', 'action_ou_conseil', 'commande_nms'],
+      ['section', 'cle_ou_equipement', 'etat_ou_valeur', 'incertitude_ou_detail', 'score', 'cause_ou_commentaire', 'action_ou_conseil'],
       ['synthese', 'Date génération (UTC)', generatedAt],
       ['synthese', 'Source des logs', agent1.source_name],
       ['synthese', 'Origine des données', agent1.origin],
@@ -374,7 +366,7 @@ export function FinalReportModal({
       ['simulation', 'SNR/OSNR théorique (dB)', String(sim.theoretical_snr_db), `Eb/N0 ${sim.eb_n0_db} dB`],
       ['simulation', 'Capacité Shannon (Mbps)', String(sim.shannon_capacity_mbps), `Utile ${sim.effective_capacity_mbps} Mbps`],
       ['simulation', 'BER théorique', sim.theoretical_ber.toExponential(2), `Latence M/M/1 ${sim.theoretical_latency_ms} ms`],
-      ['synthese', 'Comptage états', `Critique: ${agent3.counts.critique} | Risk: ${agent3.counts.risk} | Normal: ${agent3.counts.normal} | Incertain: ${agent3.counts.uncertain}`],
+      ['synthese', 'Comptage états', `Critique: ${agent3.counts.critique} | À risque: ${agent3.counts.risk} | Normal: ${agent3.counts.normal} | Incertain: ${agent3.counts.uncertain}`],
     ];
 
     for (const a of agent3.assessments) {
@@ -387,7 +379,6 @@ export function FinalReportModal({
         a.severity_score.toFixed(1),
         a.root_causes[0] ?? '',
         topAction?.action ?? '',
-        topAction?.command ?? '',
       ]);
     }
 
@@ -703,7 +694,7 @@ export function FinalReportModal({
             <div>
               <div className="text-slate-500">États détectés</div>
               <div className="text-base font-mono font-semibold text-slate-900 mt-0.5">
-                {agent3.counts.critique}C · {agent3.counts.risk}R · {agent3.counts.normal}N
+                {agent3.counts.critique} critique(s) · {agent3.counts.risk} à risque · {agent3.counts.normal} normal
               </div>
               <div className="text-[11px] text-slate-500">
                 Incertains : {agent3.counts.uncertain}/{agent3.counts.total}
@@ -815,7 +806,7 @@ export function FinalReportModal({
                   <ul className="space-y-1 text-[11px]">
                     <li>
                       Format : <span className="font-mono">{agent1.detected_format}</span> · Horizon :{' '}
-                      <span className="font-mono">+{agent1.horizon_minutes} min</span>
+                      <span className="font-mono">+{formatHorizon(agent1.horizon_minutes)}</span>
                     </li>
                     <li>
                       Validation : <span className="font-mono">{agent1.training.validation_status}</span>{' '}
@@ -961,16 +952,13 @@ export function FinalReportModal({
               {agent3.top_actions.length > 0 && (
                 <div className="pt-2 border-t border-slate-200 space-y-1.5">
                   <div className="font-semibold text-slate-900 text-[11px]">
-                    Commandes NMS préventives sélectionnées
+                    Actions prioritaires
                   </div>
                   {agent3.top_actions.slice(0, 5).map((act, i) => (
                     <div key={i} className="text-[11px] space-y-0.5">
                       <div>
                         <span className="font-mono font-medium text-slate-900">{act.node_id}</span>{' '}
                         — {act.action}
-                      </div>
-                      <div className="font-mono text-[10px] text-blue-800 bg-slate-50 border border-slate-200 rounded px-2 py-1 overflow-x-auto">
-                        {act.command}
                       </div>
                     </div>
                   ))}

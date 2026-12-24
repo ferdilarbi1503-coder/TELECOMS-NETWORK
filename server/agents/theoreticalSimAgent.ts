@@ -513,6 +513,17 @@ export function computeTheoreticalLink(
   };
 }
 
+/**
+ * Received level under which the link is down. The preset sensitivity only holds for its own
+ * modulation: a microwave link whose modulation is not given may still work far below it, so
+ * the outage level of the derived alarms (-90 dBm) is used instead.
+ */
+export function rxFloorDbm(tech: TechPresetId, modulation?: number): number {
+  const preset = TECH_PRESETS[tech];
+  const microwave = tech === 'microwave_18ghz' || tech === 'mmwave_60ghz';
+  return microwave && modulation !== preset.modulation ? -90 : preset.rx_sensitivity_dbm;
+}
+
 export function runTheoreticalSimAgent(
   customParams?: Partial<TheoreticalParams>,
   agent1?: Agent1Result | null

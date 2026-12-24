@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Activity, AlertOctagon, Cpu, TrendingUp, Zap } from 'lucide-react';
 import type { AlarmTimelineBin, DashboardResponse } from '../../shared/types';
+import { fr } from '../utils/labels';
 
 type Segment = 'critical' | 'major' | 'minor' | 'other';
 
@@ -158,7 +159,16 @@ function AlarmTimeline({ bins, bin }: { bins: AlarmTimelineBin[]; bin: 'heure' |
 }
 
 /** Overview of alarms, equipment and failure risk, from GET /api/dashboard. */
-export function DashboardPanel({ refreshKey, onOpenPrediction }: { refreshKey: string; onOpenPrediction: () => void }) {
+export function DashboardPanel({
+  refreshKey,
+  onOpenPrediction,
+  children,
+}: {
+  refreshKey: string;
+  onOpenPrediction: () => void;
+  /** Shown between the figures and the alarm chart. */
+  children?: React.ReactNode;
+}) {
   const [data, setData] = useState<DashboardResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -177,22 +187,32 @@ export function DashboardPanel({ refreshKey, onOpenPrediction }: { refreshKey: s
     return () => controller.abort();
   }, [refreshKey]);
 
-  if (error) return <div className="bg-white border border-slate-200 rounded-lg p-4 text-xs text-red-700">{error}</div>;
-  if (!data) return <div className="h-28 bg-white border border-slate-200 rounded-lg animate-pulse" />;
+  if (error || !data) {
+    return (
+      <div className="space-y-6">
+        {error ? (
+          <div className="bg-white border border-slate-200 rounded-lg p-4 text-xs text-red-700">{error}</div>
+        ) : (
+          <div className="h-28 bg-white border border-slate-200 rounded-lg animate-pulse" />
+        )}
+        {children}
+      </div>
+    );
+  }
 
   const a = data.alarms;
   const p = data.prediction;
   const activeSevere = a.active_by_severity.critical + a.active_by_severity.major;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <Tile
           icon={<AlertOctagon className="w-3.5 h-3.5 text-red-700" />}
           label="Alarmes actives"
           value={a.active}
           valueClass={a.active > 0 ? 'text-red-700' : 'text-slate-900'}
-          sub={`dont ${activeSevere} critique(s) ou majeure(s) · ${a.total} au total`}
+          sub={`dont ${activeSevere} critique(s) ou majeure(s) · ${a.total.toLocaleString('fr-FR')} au total`}
         />
         <Tile
           icon={<Zap className="w-3.5 h-3.5 text-amber-600" />}
@@ -207,7 +227,7 @@ export function DashboardPanel({ refreshKey, onOpenPrediction }: { refreshKey: s
           valueClass={p.high_risk > 0 ? 'text-red-700' : 'text-slate-900'}
           sub={
             p.status === 'trained'
-              ? `sur ${p.scored} équipement(s) en alarme · F1 test ${p.f1 ?? '—'} (règle naïve ${p.baseline_f1 ?? '—'})`
+              ? `sur ${p.scored} équipement(s) ayant déjà eu une alarme${p.f1 !== null && p.f1 < 0.3 ? ' · modèle peu fiable à cette durée' : ''}`
               : p.status === 'no_alarms'
                 ? 'aucune alarme pour apprendre'
                 : 'historique insuffisant'
@@ -224,7 +244,9 @@ export function DashboardPanel({ refreshKey, onOpenPrediction }: { refreshKey: s
         />
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      {children}
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
         <div className="lg:col-span-2 bg-white border border-slate-200 rounded-lg p-4 space-y-3 text-xs">
           <h2 className="text-sm font-semibold text-slate-900 inline-flex items-center gap-1.5">
             <Activity className="w-4 h-4 text-blue-700" />
@@ -260,7 +282,7 @@ export function DashboardPanel({ refreshKey, onOpenPrediction }: { refreshKey: s
                       {n.node_id}
                     </span>
                     <span className="shrink-0 font-mono">
-                      {Math.round((n.probability ?? 0) * 100)} %{' '}
+                      {n.probability === null ? '—' : `${fr(n.probability * 100)} %`}{' '}
                       {n.level && <span className={LEVEL_CLASS[n.level]}>{n.level}</span>}
                     </span>
                   </li>

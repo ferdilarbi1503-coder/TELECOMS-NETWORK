@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import type {
+  Agent1Result,
   Agent2Result,
   ModulationOrder,
   TechPresetId,
   TheoreticalParams,
 } from '../../shared/types';
+import { fr } from '../utils/labels';
 import { ScientificLineChart } from './Charts';
 
 // Faisceaux hertziens first, then the radio access generations
@@ -21,10 +23,16 @@ const isMicrowave = (t: TechPresetId) => t === 'microwave_18ghz' || t === 'mmwav
 
 export function Agent2TheoreticalView({
   agent2,
+  nodes,
+  selected,
+  onSelectNode,
   isBusy,
   onSimulate,
 }: {
   agent2: Agent2Result;
+  nodes: Agent1Result['nodes'];
+  selected: string | null;
+  onSelectNode: (node: string | null) => void;
   isBusy: boolean;
   onSimulate: (params: TheoreticalParams) => Promise<void>;
 }) {
@@ -52,7 +60,11 @@ export function Agent2TheoreticalView({
   const sim = agent2.active_simulation;
   const microwave = isMicrowave(params.tech_preset);
 
+  const node = nodes.find((n) => n.node_id === selected);
+  const usualRx = node?.usual.rx_power_dbm ?? null;
+
   const applyPreset = (preset: TechPresetId) => {
+    onSelectNode(null);
     const next: TheoreticalParams = {
       ...params,
       ...presets[preset],
@@ -103,6 +115,34 @@ export function Agent2TheoreticalView({
             </button>
           ))}
         </div>
+      </div>
+
+      <div className="bg-white border border-slate-200 rounded-lg p-4 text-xs flex flex-wrap items-center gap-x-6 gap-y-2">
+        <label className="inline-flex items-center gap-2">
+          <span className="text-slate-600">Équipement mesuré</span>
+          <select
+            value={node?.node_id ?? ''}
+            onChange={(e) => onSelectNode(e.target.value || null)}
+            className="font-mono px-2.5 py-1.5 border border-slate-300 rounded-md bg-white"
+          >
+            <option value="">aucun (simulation libre)</option>
+            {nodes.map((n) => (
+              <option key={n.node_id} value={n.node_id}>{n.node_id}</option>
+            ))}
+          </select>
+        </label>
+        {node && (
+          <p className="text-slate-700 max-w-3xl">
+            {usualRx !== null && (
+              <>
+                Niveau reçu habituel : <span className="font-mono font-semibold text-slate-900">{fr(usualRx)} dBm</span>, théorique :{' '}
+                <span className="font-mono font-semibold text-slate-900">{fr(sim.theoretical_rx_dbm)} dBm</span>.{' '}
+              </>
+            )}
+            Les gains d’antenne, les pertes et les autres paramètres absents de la source sont des valeurs par défaut : saisissez
+            ceux de la liaison pour que la comparaison ait un sens.
+          </p>
+        )}
       </div>
 
       {/* Asymmetric Split Console */}

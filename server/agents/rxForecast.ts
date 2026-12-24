@@ -13,7 +13,8 @@ const WINDOW = 72; // 6 h of 5-min samples, as in training
 const MAX_GAPS = 7;
 /** Origins needed before the check on the loaded data decides whether the model is used. */
 const MIN_CHECK = 100;
-const MAX_ORIGINS_PER_NODE = 200;
+/** Past forecasts are replayed over the last 24 h of each link. */
+const REPLAY_MS = 24 * 3_600_000;
 
 export interface RxSample {
   t: number;
@@ -26,9 +27,65 @@ export interface RxCheck {
   rmse_persistence: number;
 }
 
-const horizons = new Map(RX_FORECAST.horizons.map((h) => [h.minutes, h]));
+type Horizon = (typeof RX_FORECAST.horizons)[number];
+const learnt = RX_FORECAST.horizons;
+/** Now: the level has not changed yet. */
+const NOW: Horizon = {
+  ...learnt[0],
+  minutes: 0,
+  bias: 0,
+  weights: learnt[0].weights.map(() => 0),
+  rmse_test: 0,
+  rmse_persistence: 0,
+  rmse_fade_test: 0,
+  rmse_fade_persistence: 0,
+  bands: learnt[0].bands.map((b) => b.map(() => 0)),
+};
+const horizons = new Map<number, Horizon | null>();
 
-export const rxHorizon = (minutes: number) => horizons.get(minutes) ?? null;
+/** Any horizon up to 24 h: between two learnt ones, their straight-line mix. */
+export function rxHorizon(minutes: number): Horizon | null {
+  const known = horizons.get(minutes);
+  if (known !== undefined) return known;
+  const next = learnt.findIndex((h) => h.minutes >= minutes);
+  let out: Horizon | null = null;
+  if (minutes > 0 && next >= 0) {
+    const b = learnt[next];
+    const a = next > 0 ? learnt[next - 1] : NOW;
+    const k = (minutes - a.minutes) / (b.minutes - a.minutes);
+    const mix = (x: number, y: number) => (k === 1 ? y : x + k * (y - x));
+    out = {
+      minutes,
+      bias: mix(a.bias, b.bias),
+      weights: a.weights.map((w, i) => mix(w, b.weights[i])),
+      rmse_test: mix(a.rmse_test, b.rmse_test),
+      rmse_persistence: mix(a.rmse_persistence, b.rmse_persistence),
+      rmse_fade_test: mix(a.rmse_fade_test, b.rmse_fade_test),
+      rmse_fade_persistence: mix(a.rmse_fade_persistence, b.rmse_fade_persistence),
+      bands: a.bands.map((r, i) => r.map((v, j) => mix(v, b.bands[i][j]))),
+      coverage_test_pct: Math.round(mix(a.coverage_test_pct, b.coverage_test_pct)),
+      coverage_fade_test_pct: Math.round(mix(a.coverage_fade_test_pct, b.coverage_fade_test_pct)),
+    };
+  }
+  horizons.set(minutes, out);
+  return out;
+}
+
+const USUAL_MS = 24 * 3_600_000;
+const USUAL_MIN_SPAN_MS = 5.5 * 3_600_000; // 6 h of 5-min samples, give or take a few gaps
+const USUAL_MIN_SAMPLES = 12;
+
+/** Usual value of a metric: median of the last 24 h, or null under about 6 h of history. */
+export function usualValue(samples: { t: number; v: number }[]): number | null {
+  if (samples.length < USUAL_MIN_SAMPLES) return null;
+  const last = samples.reduce((m, s) => Math.max(m, s.t), -Infinity);
+  const recent = samples.filter((s) => s.t >= last - USUAL_MS);
+  const first = recent.reduce((m, s) => Math.min(m, s.t), Infinity);
+  if (recent.length < USUAL_MIN_SAMPLES || last - first < USUAL_MIN_SPAN_MS) return null;
+  const v = recent.map((s) => s.v).sort((a, b) => a - b);
+  const m = v.length >> 1;
+  return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+}
 
 /** Measured Rx samples, in time order. */
 export function rxSamples(rows: EquipmentLogEntry[]): RxSample[] {
@@ -59,34 +116,73 @@ export function rxFeatures(samples: RxSample[], end: number): number[] | null {
 }
 
 export function predictRxChange(features: number[], minutes: number): number | null {
-  const h = horizons.get(minutes);
+  const h = rxHorizon(minutes);
   return h ? h.bias + h.weights.reduce((s, w, i) => s + w * features[i], 0) : null;
+}
+
+/** 80 % range of the error around the forecast, learnt for the state the link is in. */
+export function rxErrorBand(features: number[], minutes: number): [number, number] | null {
+  const h = rxHorizon(minutes);
+  if (!h) return null;
+  const [slight, moving] = RX_FORECAST.spread_db;
+  const state = features[0] < RX_FORECAST.fade_db ? 3 : features[4] < slight ? 0 : features[4] < moving ? 1 : 2;
+  return [h.bands[state][0], h.bands[state][1]];
+}
+
+export interface RxReplayPoint {
+  /** When the level was measured; the forecast was made `minutes` earlier. */
+  t: number;
+  measured: number;
+  predicted: number;
+  low: number;
+  high: number;
+  /** Level when the forecast was made: what "the level does not change" would have said. */
+  origin: number;
+}
+
+/** Forecasts the model would have made over the last 24 h, each from earlier samples only. */
+export function replayRx(samples: RxSample[], minutes: number): RxReplayPoint[] {
+  const out: RxReplayPoint[] = [];
+  if (samples.length === 0) return out;
+  const from = samples[samples.length - 1].t - REPLAY_MS;
+  let lastOrigin = -Infinity;
+  let j = 0;
+  for (let i = 0; i < samples.length; i++) {
+    if (samples[i].t < from || samples[i].t - lastOrigin < STEP_MS * 0.9) continue;
+    const target = samples[i].t + minutes * 60_000;
+    while (j < samples.length && samples[j].t < target) j++;
+    // Nearest measurement to the predicted time
+    const k = j > i + 1 && (j >= samples.length || target - samples[j - 1].t < samples[j].t - target) ? j - 1 : j;
+    if (k >= samples.length || Math.abs(samples[k].t - target) > STEP_MS / 2) {
+      if (j >= samples.length) break;
+      continue;
+    }
+    lastOrigin = samples[i].t;
+    const f = rxFeatures(samples, i);
+    const change = f && predictRxChange(f, minutes);
+    const band = f && rxErrorBand(f, minutes);
+    if (change === null || !band) continue;
+    const predicted = samples[i].rx + change;
+    out.push({ t: samples[k].t, measured: samples[k].rx, predicted, low: predicted + band[0], high: predicted + band[1], origin: samples[i].rx });
+  }
+  return out;
+}
+
+export function scoreReplay(points: RxReplayPoint[]): RxCheck | null {
+  if (points.length === 0) return null;
+  const rmse = (err: (p: RxReplayPoint) => number) => Math.sqrt(points.reduce((s, p) => s + err(p) ** 2, 0) / points.length);
+  return { n: points.length, rmse_model: rmse((p) => p.measured - p.predicted), rmse_persistence: rmse((p) => p.measured - p.origin) };
 }
 
 /** Model against "the level does not change" on the loaded data; null when it is too short. */
 export function checkRxModel(series: RxSample[][], minutes: number): RxCheck | null {
-  let n = 0;
-  let model = 0;
-  let persistence = 0;
-  for (const s of series) {
-    const stride = Math.max(1, Math.floor(s.length / MAX_ORIGINS_PER_NODE));
-    let j = 0;
-    for (let i = 0; i < s.length; i += stride) {
-      const target = s[i].t + minutes * 60_000;
-      while (j < s.length && s[j].t < target) j++;
-      if (j >= s.length) break;
-      if (s[j].t - target > STEP_MS / 2) continue;
-      const f = rxFeatures(s, i);
-      const change = f && predictRxChange(f, minutes);
-      if (change === null) continue;
-      const actual = s[j].rx - s[i].rx;
-      n++;
-      model += (actual - change) ** 2;
-      persistence += actual ** 2;
-    }
-  }
-  return n >= MIN_CHECK ? { n, rmse_model: Math.sqrt(model / n), rmse_persistence: Math.sqrt(persistence / n) } : null;
+  const check = scoreReplay(series.flatMap((s) => replayRx(s, minutes)));
+  return check && check.n >= MIN_CHECK ? check : null;
 }
+
+/** On enough loaded data the model must beat persistence; otherwise only its trained band is trusted. */
+export const rxModelAccepted = (check: RxCheck | null, trainedBand: boolean): boolean =>
+  check ? check.rmse_model < check.rmse_persistence : trainedBand;
 
 /** The model has only seen links of this band: elsewhere it must first prove itself on the loaded data. */
 export function inTrainedBand(frequencyGhz: number | undefined): boolean {

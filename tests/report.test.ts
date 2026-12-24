@@ -39,7 +39,7 @@ const agent3: Agent3Result = {
   active_anomalies_count: 1,
   assessments: [],
   top_actions: [
-    { node_id: 'FH-1', status: 'risk', priority: 'high', action: 'Vérifier le pointage', command: 'NMS> check', eta_before_failure_min: 30 },
+    { node_id: 'FH-1', status: 'risk', priority: 'high', action: 'Vérifier le pointage', eta_before_failure_min: 30 },
   ],
 };
 

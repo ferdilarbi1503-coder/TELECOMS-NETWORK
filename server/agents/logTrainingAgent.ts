@@ -8,12 +8,14 @@ import type {
   NodeForecastSeries,
   TechPresetId,
   TrainingEpochMetric,
+  UsualMetric,
   ValidationStatus,
 } from '../../shared/types.js';
 import { clip } from '../rng.js';
 import { generateSampleEquipmentLogs } from './sampleLogs.js';
-import { TECH_PRESETS } from './theoreticalSimAgent.js';
-import { checkRxModel, inTrainedBand, predictRxChange, rxFeatures, rxHorizon, rxSamples } from './rxForecast.js';
+import { rxFloorDbm } from './theoreticalSimAgent.js';
+import { clampHorizon, formatHorizon } from '../../shared/horizon.js';
+import { checkRxModel, inTrainedBand, predictRxChange, rxFeatures, rxHorizon, rxModelAccepted, rxSamples, usualValue } from './rxForecast.js';
 import { RX_FORECAST } from './rxForecastWeights.js';
 
 /** Operating thresholds checked on each equipment's latest measurement. */
@@ -158,7 +160,10 @@ function normalizeTech(raw: unknown): TechPresetId | undefined {
   return undefined;
 }
 
-function inferTechFromNodeId(nodeId: string): TechPresetId {
+/** A recent slope says little hours ahead: past 1 h it weighs less and less. */
+const trendMinutes = (minutes: number) => (minutes <= 60 ? minutes : 60 * (1 + Math.log(minutes / 60)));
+
+export function inferTechFromNodeId(nodeId: string): TechPresetId {
   const s = nodeId.toUpperCase();
   if (s.includes('MMW') || s.includes('60G') || /(^|[^A-Z])E-?BAND/.test(s)) return 'mmwave_60ghz';
   if (s.includes('GNB') || s.includes('GNODEB') || s.includes('5G') || /(^|[^A-Z])NR([^A-Z]|$)/.test(s)) return 'nr_5g_3500';
@@ -1145,7 +1150,7 @@ export function runLogTrainingAgent(options: {
     format === 'sample' ? 'sample_synthetic' : 'measured_log';
   const sourceName =
     options.sourceName ?? 'sample_telecom_logs_radio.csv (jeu intégré)';
-  const horizonMinutes = clip(Math.round(options.horizonMinutes ?? 60), 15, 180);
+  const horizonMinutes = clampHorizon(options.horizonMinutes ?? 60);
   const epochs = clip(Math.round(options.epochs ?? 28), 8, 80);
 
   const { report: dataQuality, iqrCountByNode } = buildDataQualityReport(entries);
@@ -1260,8 +1265,8 @@ export function runLogTrainingAgent(options: {
     }
     if (isMeasured(latest, 'rx_power_dbm')) {
       checked = true;
-      const sens = TECH_PRESETS[tech].rx_sensitivity_dbm;
-      if (latest.rx_power_dbm < sens) breaches.push(`Rx ${latest.rx_power_dbm} dBm < sensibilité ${sens} dBm`);
+      const floor = rxFloorDbm(tech, latest.modulation);
+      if (latest.rx_power_dbm <= floor) breaches.push(`Rx ${latest.rx_power_dbm} dBm ≤ seuil de coupure ${floor} dBm`);
     }
     if (isMeasured(latest, 'throughput_mbps')) {
       checked = true;
@@ -1275,7 +1280,7 @@ export function runLogTrainingAgent(options: {
   const thresholdNote =
     checkedCount === 0
       ? 'Seuils non vérifiés : aucune mesure SNR, BER, température, Rx ou débit dans la source.'
-      : `Seuils d’exploitation vérifiés sur la dernière mesure de ${checkedCount}/${nodeIds.length} équipement(s) : ${breachedCount} hors seuil. Règle fixe (SNR < ${SNR_MIN_DB} dB, BER > ${BER_MAX.toExponential(0)}, température > ${TEMP_MAX_C} °C, Rx < sensibilité, charge > ${LOAD_MAX * 100} %), pas une prédiction : le risque de panne est appris sur l’historique des alarmes (onglet « Prédiction de pannes »).`;
+      : `Seuils d’exploitation vérifiés sur la dernière mesure de ${checkedCount}/${nodeIds.length} équipement(s) : ${breachedCount} hors seuil. Règle fixe (SNR < ${SNR_MIN_DB} dB, BER > ${BER_MAX.toExponential(0)}, température > ${TEMP_MAX_C} °C, Rx ≤ seuil de coupure, charge > ${LOAD_MAX * 100} %), pas une prédiction : le risque de panne est appris sur l’historique des alarmes (onglet « Prédiction », vue « Pannes »).`;
 
   const limitations: string[] = [];
   if (throughputAbsentFromSource) {
@@ -1315,11 +1320,10 @@ export function runLogTrainingAgent(options: {
     const features = samples.length > 0 ? rxFeatures(samples, samples.length - 1) : null;
     return features ? [{ nid, samples, features, trainedBand: inTrainedBand(latest.frequency_ghz) }] : [];
   });
-  const lastForecastMin = Math.max(3, Math.round(horizonMinutes / 5)) * 5;
-  const rxScore = rxHorizon(lastForecastMin);
-  const rxCheck = checkRxModel(rxLinks.map((l) => l.samples), lastForecastMin);
+  const rxScore = rxHorizon(horizonMinutes);
+  const rxCheck = checkRxModel(rxLinks.map((l) => l.samples), horizonMinutes);
   const rxFeaturesByNode = new Map(
-    rxScore ? rxLinks.filter((l) => (rxCheck ? rxCheck.rmse_model < rxCheck.rmse_persistence : l.trainedBand)).map((l) => [l.nid, l.features]) : []
+    rxScore ? rxLinks.filter((l) => rxModelAccepted(rxCheck, l.trainedBand)).map((l) => [l.nid, l.features]) : []
   );
   const rxForecast: Agent1Result['training']['rx_forecast'] =
     rxScore && rxFeaturesByNode.size > 0
@@ -1328,13 +1332,13 @@ export function runLogTrainingAgent(options: {
           rmse_db: Number((rxCheck?.rmse_model ?? rxScore.rmse_test).toFixed(2)),
           rmse_persistence_db: Number((rxCheck?.rmse_persistence ?? rxScore.rmse_persistence).toFixed(2)),
           measured_on: rxCheck ? 'données chargées' : 'jours de test',
-          note: `Modèle appris sur ${RX_FORECAST.links} liaisons réelles (${RX_FORECAST.source}). Erreur à +${lastForecastMin} min sur des jours non utilisés pour l’apprentissage : ${rxScore.rmse_test} dB, contre ${rxScore.rmse_persistence} dB si l’on suppose que le niveau ne change pas ; pendant un évanouissement : ${rxScore.rmse_fade_test} dB contre ${rxScore.rmse_fade_persistence} dB.`,
+          note: `Modèle appris sur ${RX_FORECAST.links} liaisons réelles (${RX_FORECAST.source}). Erreur à +${formatHorizon(horizonMinutes)} sur des jours non utilisés pour l’apprentissage : ${rxScore.rmse_test.toFixed(2)} dB, contre ${rxScore.rmse_persistence.toFixed(2)} dB si l’on suppose que le niveau ne change pas ; pendant un évanouissement : ${rxScore.rmse_fade_test.toFixed(2)} dB contre ${rxScore.rmse_fade_persistence.toFixed(2)} dB.`,
         }
       : null;
   limitations.push(
     rxForecast
-      ? 'Le SNR et la latence, s’ils sont mesurés, sont prolongés en ligne droite. La prévision Rx ne connaît pas la météo : elle n’annonce pas une averse avant que le niveau commence à baisser.'
-      : 'Les dérives Rx/SNR/latence sont prolongées en ligne droite, sans variable météorologique ni événements de bascule.'
+      ? 'Le SNR et la latence, s’ils sont mesurés, sont prolongés en ligne droite, de moins en moins au-delà d’1 h. La prévision Rx ne connaît pas la météo : elle n’annonce pas une averse avant que le niveau commence à baisser.'
+      : 'Les dérives Rx/SNR/latence sont prolongées en ligne droite (de moins en moins au-delà d’1 h), sans variable météorologique ni événements de bascule.'
   );
 
   const globalConfidence: ConfidenceLevel = !canTrain
@@ -1345,10 +1349,9 @@ export function runLogTrainingAgent(options: {
         ? 'élevé'
         : 'moyen';
 
-  // Forecast step size: 5-min increments
-  const stepMin = 5;
-  const numSteps = Math.max(3, Math.round(horizonMinutes / stepMin));
-  const forecastMinutes = Array.from({ length: numSteps }, (_, i) => (i + 1) * stepMin);
+  // 5-min steps up to 3 h, then 36 wider ones; the last one is exactly the chosen horizon
+  const numSteps = Math.min(36, Math.max(Math.min(3, horizonMinutes), Math.round(horizonMinutes / 5)));
+  const forecastMinutes = Array.from({ length: numSteps }, (_, i) => Math.round((horizonMinutes * (i + 1)) / numSteps));
   const criticalMetrics = ['throughput_mbps', 'tx_power_dbm', 'rx_power_dbm', 'snr_db', 'ber', 'latency_ms'];
 
   const nodeForecasts: NodeForecastSeries[] = nodeIds.map((nid, idx) => {
@@ -1420,7 +1423,8 @@ export function runLogTrainingAgent(options: {
 
     for (let k = 0; k < numSteps; k++) {
       const minsAhead = forecastMinutes[k];
-      const trendMbps = latest.throughput_mbps + thrSlopePerMin * minsAhead;
+      const trendMin = trendMinutes(minsAhead);
+      const trendMbps = latest.throughput_mbps + thrSlopePerMin * trendMin;
       let blendedMbps = trendMbps;
 
       if (trainedModel) {
@@ -1444,9 +1448,9 @@ export function runLogTrainingAgent(options: {
 
       curThrNorm = blendedMbps / cap;
       const rxChange = rxModel ? predictRxChange(rxModel, minsAhead) : null;
-      curRx = clip(latest.rx_power_dbm + (rxChange ?? rxSlopePerMin * minsAhead), -115, 25);
-      curSnr = clip(latest.snr_db + snrSlopePerMin * minsAhead, -5, 50);
-      curLat = clip(latest.latency_ms + latSlopePerMin * minsAhead, 0.5, 500);
+      curRx = clip(latest.rx_power_dbm + (rxChange ?? rxSlopePerMin * trendMin), -115, 25);
+      curSnr = clip(latest.snr_db + snrSlopePerMin * trendMin, -5, 50);
+      curLat = clip(latest.latency_ms + latSlopePerMin * trendMin, 0.5, 500);
 
       const band = 1.96 * sigmaMbps * Math.sqrt(1 + k * 0.14);
       predThr.push(Number(blendedMbps.toFixed(2)));
@@ -1495,6 +1499,9 @@ export function runLogTrainingAgent(options: {
       modulation: latest.modulation,
     };
 
+    const usualOf = (field: UsualMetric) =>
+      usualValue(rows.filter((r) => isMeasured(r, field)).map((r) => ({ t: Date.parse(r.timestamp), v: r[field] })));
+
     return {
       node_id: nid,
       tech_type: tech,
@@ -1519,6 +1526,14 @@ export function runLogTrainingAgent(options: {
       predicted_snr_db: predSnr,
       predicted_latency_ms: predLat,
       latest_entry: latest,
+      usual: {
+        rx_power_dbm: usualOf('rx_power_dbm'),
+        tx_power_dbm: usualOf('tx_power_dbm'),
+        snr_db: usualOf('snr_db'),
+        throughput_mbps: usualOf('throughput_mbps'),
+        ber: usualOf('ber'),
+        latency_ms: usualOf('latency_ms'),
+      },
       mean_entry: meanEntry,
       throughput_trend_mbps_per_h: Number((thrSlopePerMin * 60).toFixed(2)),
       rx_drift_db_per_h: Number((rxSlopePerMin * 60).toFixed(2)),

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Antenna,
+  Database,
   FileText,
   LayoutDashboard,
+  LineChart,
   Leaf,
   Radar,
   RadioTower,
@@ -15,25 +17,30 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type {
+  Agent1Result,
+  AlarmsResponse,
   AnomalyThresholds,
   FullPipelineResult,
   GeminiAgentBrief,
-  HealthLevel,
   TheoreticalParams,
 } from '../shared/types';
 import {
-  Agent1LogsView,
+  SourcesView,
   buildCsvInjectionFeedback,
   type InjectionFeedback,
-} from './components/Agent1LogsView';
+} from './components/SourcesView';
+import { EquipmentView } from './components/EquipmentView';
+import { HEALTH_META, dateTime } from './utils/labels';
 import { Agent2TheoreticalView } from './components/Agent2TheoreticalView';
 import { Agent3AnomaliesView } from './components/Agent3AnomaliesView';
 import { DashboardPanel } from './components/DashboardPanel';
 import { PendingDecisionsPanel } from './components/PendingDecisionsPanel';
+import { ForecastSummary, ForecastView } from './components/ForecastView';
 import { FailurePredictionView } from './components/FailurePredictionView';
 import { FinalReportModal } from './components/FinalReportModal';
 import { SupervisionView, TopInterventions } from './components/SupervisionView';
 import { EnergyView } from './components/EnergyView';
+import { HorizonControl } from './components/HorizonControl';
 import { SecurityView } from './components/SecurityView';
 import { EquipmentLogsModal } from './components/EquipmentLogsModal';
 import { stripBom, validateCsvClient } from './utils/csvValidation';
@@ -44,7 +51,7 @@ import {
   postExcelUpload,
 } from './utils/excelUpload';
 
-type TabId = 'overview' | 'supervision' | 'energy' | 'security' | 'agent1' | 'agent2' | 'agent3' | 'prediction';
+type TabId = 'overview' | 'supervision' | 'energy' | 'security' | 'equipment' | 'agent2' | 'sources' | 'agent3' | 'forecast' | 'prediction';
 
 interface NavItem {
   id: TabId;
@@ -56,6 +63,25 @@ interface NavItem {
 const NAV_ITEMS: (NavItem & { views?: NavItem[] })[] = [
   { id: 'overview', label: 'Tableau de bord', icon: LayoutDashboard },
   {
+    id: 'equipment',
+    label: 'Équipements & mesures',
+    icon: RadioTower,
+    views: [
+      { id: 'equipment', label: 'Équipements', icon: RadioTower },
+      { id: 'agent2', label: 'Bilan de liaison', icon: Antenna },
+      { id: 'sources', label: 'Sources de données', icon: Database },
+    ],
+  },
+  {
+    id: 'forecast',
+    label: 'Prédiction',
+    icon: LineChart,
+    views: [
+      { id: 'forecast', label: 'Niveau reçu (Rx)', icon: LineChart },
+      { id: 'prediction', label: 'Pannes', icon: TrendingUp },
+    ],
+  },
+  {
     id: 'supervision',
     label: 'Superviseur',
     icon: Radar,
@@ -65,35 +91,41 @@ const NAV_ITEMS: (NavItem & { views?: NavItem[] })[] = [
       { id: 'security', label: 'Sécurité', icon: ShieldCheck },
     ],
   },
-  {
-    id: 'agent1',
-    label: 'Équipements & mesures',
-    icon: RadioTower,
-    views: [
-      { id: 'agent1', label: 'Mesures', icon: RadioTower },
-      { id: 'agent2', label: 'Bilan de liaison', icon: Antenna },
-    ],
-  },
   { id: 'agent3', label: 'Anomalies & alertes', icon: ShieldAlert },
-  { id: 'prediction', label: 'Prédiction de pannes', icon: TrendingUp },
 ];
 
 const isInTab = (item: (typeof NAV_ITEMS)[number], tab: TabId) =>
   item.id === tab || (item.views?.some((v) => v.id === tab) ?? false);
 
-function statusStyle(level: HealthLevel): { label: string; glyph: string; textClass: string } {
-  if (level === 'critique') {
-    return { label: 'Critique', glyph: '■', textClass: 'text-red-700 font-semibold' };
-  }
-  if (level === 'risk') {
-    return { label: 'À risque', glyph: '▲', textClass: 'text-amber-700 font-semibold' };
-  }
-  return { label: 'Normal', glyph: '●', textClass: 'text-emerald-700 font-medium' };
+/** Date of the latest measurement and of the latest alarm: they can be days apart. */
+function DataDates({ agent1, refreshKey }: { agent1: Agent1Result; refreshKey: string }) {
+  const [alarm, setAlarm] = useState<string | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/alarms?limit=1', { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: AlarmsResponse | null) => setAlarm(d?.alarms[0]?.raised_at ?? null))
+      .catch(() => {
+        /* the date is simply left out */
+      });
+    return () => controller.abort();
+  }, [refreshKey]);
+  const measure = agent1.nodes.reduce((m, n) => (n.latest_entry.timestamp > m ? n.latest_entry.timestamp : m), '');
+  return (
+    <p className="text-xs text-slate-500 mt-1">
+      {measure && <>Dernière mesure : <span className="font-mono text-slate-700">{dateTime(measure)} UTC</span></>}
+      {measure && alarm && ' · '}
+      {alarm && <>dernière alarme : <span className="font-mono text-slate-700">{dateTime(alarm)} UTC</span></>}
+    </p>
+  );
 }
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('overview');
   const activeViews = NAV_ITEMS.find((item) => isInTab(item, activeTab))?.views;
+  /** Equipment open in « Équipements » and « Bilan de liaison ». */
+  const [equipment, setEquipment] = useState<string | null>(null);
+  const [forecastNode, setForecastNode] = useState<string | null>(null);
   const [pipeline, setPipeline] = useState<FullPipelineResult | null>(null);
   const [aiBrief, setAiBrief] = useState<GeminiAgentBrief | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
@@ -207,7 +239,7 @@ export default function App() {
   const handleHeaderCsvPick = async (file: File | undefined) => {
     if (!file) return;
     setError(null);
-    setActiveTab('agent1');
+    setActiveTab('sources');
     if (isExcelFile(file)) {
       const res = await handleUploadExcel({
         file,
@@ -314,7 +346,7 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ horizonMinutes, epochs }),
       });
-      if (!res.ok) throw new Error('Échec du ré-entraînement');
+      if (!res.ok) throw new Error('Échec du calcul des prédictions');
       setPipeline(await res.json());
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur ré-entraînement');
@@ -376,6 +408,22 @@ export default function App() {
     } finally {
       setAiLoading(false);
     }
+  };
+
+  const openForecast = (node: string | null) => {
+    setForecastNode(node);
+    setActiveTab('forecast');
+  };
+
+  /** Link budget of one equipment: its own parameters, and its usual transmit power when measured. */
+  const openBudget = (node: string) => {
+    if (!pipeline) return;
+    setEquipment(node);
+    setActiveTab('agent2');
+    const theo = pipeline.agent2.per_node.find((n) => n.node_id === node);
+    const tx = pipeline.agent1.nodes.find((n) => n.node_id === node)?.usual.tx_power_dbm;
+    // Clear sky, to compare with the usual level
+    if (theo) void handleSimulateTheoretical({ ...theo.params, rain_rate_mmh: 0, ...(tx != null ? { tx_power_dbm: tx } : {}) });
   };
 
   const isModalOpen = Boolean((showReport && pipeline) || showLogsModal);
@@ -458,7 +506,8 @@ export default function App() {
         </div>
        </div>
 
-        <nav className="px-6 flex items-center gap-6 overflow-x-auto text-sm font-medium text-slate-600">
+       <div className="px-6 flex flex-wrap items-center justify-between gap-x-6">
+        <nav className="flex items-center gap-6 overflow-x-auto text-sm font-medium text-slate-600">
           {NAV_ITEMS.map((item) => (
             <button
               key={item.id}
@@ -479,6 +528,14 @@ export default function App() {
             </button>
           ))}
         </nav>
+        {pipeline && (
+          <HorizonControl
+            minutes={pipeline.agent1.horizon_minutes}
+            busy={isBusy}
+            onChange={(m) => handleRetrain(m, pipeline.agent1.training.epochs.length || 28)}
+          />
+        )}
+       </div>
       </header>
 
       {/* Main Content */}
@@ -539,27 +596,22 @@ export default function App() {
                 <p className="text-sm text-slate-600 mt-1">
                   Faisceaux hertziens (FH, mmWave / E-band) et réseau d’accès radio 2G, 3G, 4G et 5G.
                 </p>
+                <DataDates agent1={pipeline.agent1} refreshKey={supervisionKey} />
               </div>
               <div className="text-right">
                 <div className="text-xs text-slate-500">État global du réseau</div>
-                <div className={`text-lg ${statusStyle(pipeline.agent3.global_status).textClass}`}>
-                  {statusStyle(pipeline.agent3.global_status).glyph}{' '}
-                  {statusStyle(pipeline.agent3.global_status).label}
+                <div className={`text-lg ${HEALTH_META[pipeline.agent3.global_status].textClass}`}>
+                  {HEALTH_META[pipeline.agent3.global_status].glyph}{' '}
+                  {HEALTH_META[pipeline.agent3.global_status].label}
                 </div>
               </div>
             </div>
 
-            <PendingDecisionsPanel refreshKey={supervisionKey} onOpen={(tab) => setActiveTab(tab)} />
-
-            <DashboardPanel
-              refreshKey={`${pipeline.agent1.source_name}|${pipeline.agent1.training.trained_at}|${pipeline.agent3.evaluated_at}|${excelImportCount}`}
-              onOpenPrediction={() => setActiveTab('prediction')}
-            />
-
-            <TopInterventions
-              refreshKey={supervisionKey}
-              onOpen={() => setActiveTab('supervision')}
-            />
+            <DashboardPanel refreshKey={supervisionKey} onOpenPrediction={() => setActiveTab('prediction')}>
+              <TopInterventions refreshKey={supervisionKey} onOpen={() => setActiveTab('supervision')} />
+              <ForecastSummary refreshKey={supervisionKey} onOpen={() => openForecast(null)} />
+              <PendingDecisionsPanel refreshKey={supervisionKey} onOpen={(tab) => setActiveTab(tab)} />
+            </DashboardPanel>
           </div>
         )}
 
@@ -570,23 +622,37 @@ export default function App() {
 
         {pipeline && activeTab === 'security' && <SecurityView refreshKey={supervisionKey} />}
 
-        {pipeline && activeTab === 'agent1' && (
-          <Agent1LogsView
+        {pipeline && activeTab === 'equipment' && (
+          <EquipmentView
+            agent1={pipeline.agent1}
+            agent3={pipeline.agent3}
+            refreshKey={supervisionKey}
+            selected={equipment}
+            onSelect={setEquipment}
+            onOpenForecast={openForecast}
+            onOpenBudget={openBudget}
+            onOpenSources={() => setActiveTab('sources')}
+          />
+        )}
+
+        {pipeline && activeTab === 'sources' && (
+          <SourcesView
             agent1={pipeline.agent1}
             isBusy={isBusy}
             externalFeedback={headerCsvFeedback}
             onUploadCsv={handleUploadCsv}
             onUploadExcel={handleUploadExcel}
-            importCount={excelImportCount}
             onSnmpAnalysis={refreshPipeline}
             onIngestEquipmentLogs={handleIngestEquipmentLogs}
-            onRetrain={handleRetrain}
           />
         )}
 
         {pipeline && activeTab === 'agent2' && (
           <Agent2TheoreticalView
             agent2={pipeline.agent2}
+            nodes={pipeline.agent1.nodes}
+            selected={equipment}
+            onSelectNode={(node) => (node ? openBudget(node) : setEquipment(null))}
             isBusy={isBusy}
             onSimulate={handleSimulateTheoretical}
           />
@@ -596,6 +662,8 @@ export default function App() {
           <Agent3AnomaliesView
             agent3={pipeline.agent3}
             horizonMinutes={pipeline.agent1.horizon_minutes}
+            refreshKey={supervisionKey}
+            onOpenForecast={openForecast}
             aiBrief={aiBrief}
             aiError={aiError}
             aiLoading={aiLoading}
@@ -604,8 +672,11 @@ export default function App() {
           />
         )}
 
+        {pipeline && activeTab === 'forecast' && <ForecastView refreshKey={supervisionKey} agent1={pipeline.agent1} initialNode={forecastNode} />}
+
         {pipeline && activeTab === 'prediction' && (
           <FailurePredictionView
+            horizonMinutes={pipeline.agent1.horizon_minutes}
             refreshKey={`${pipeline.agent1.source_name}|${pipeline.agent1.training.trained_at}|${excelImportCount}`}
           />
         )}

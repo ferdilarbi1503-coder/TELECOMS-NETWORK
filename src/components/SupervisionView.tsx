@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Activity, AlertTriangle, Gauge, Info, Radar, RadioTower, Wrench } from 'lucide-react';
 import type { SupervisedNode, SupervisionResponse } from '../../shared/types';
+import { fr, signedFr } from '../utils/labels';
 
 type Filter = 'toutes' | 'degradation' | 'congestion' | 'brouillage';
 
@@ -27,6 +28,7 @@ const LEVEL_LABEL: Record<SupervisedNode['priority']['level'], string> = {
 
 const DEGRADATION_LABEL: Record<SupervisedNode['degradation']['state'], string> = {
   en_panne: 'Seuil franchi',
+  sans_signal: 'Sans signal depuis le début',
   degradation: 'Dégradation en cours',
   stable: 'Stable',
   non_evalue: 'Non évaluée',
@@ -106,6 +108,9 @@ export function SupervisionView({ refreshKey }: { refreshKey: string }) {
     return () => controller.abort();
   }, [refreshKey]);
 
+  const silent = result?.nodes.filter((n) => n.degradation.state === 'sans_signal') ?? [];
+  const loadKnown = result?.nodes.some((n) => n.congestion.state !== 'non_mesure') ?? false;
+  const interferenceKnown = result?.nodes.some((n) => n.interference.state !== 'non_evaluable') ?? false;
   const rows = useMemo(() => (result ? result.nodes.filter((n) => matches(n, filter)) : []), [result, filter]);
 
   return (
@@ -145,15 +150,15 @@ export function SupervisionView({ refreshKey }: { refreshKey: string }) {
             <Kpi
               icon={Gauge}
               label="Congestion"
-              value={result.counts.congested + result.counts.congestion_risk}
-              detail={`${result.counts.congested} saturée(s) · ${result.counts.congestion_risk} à risque`}
+              value={loadKnown ? result.counts.congested + result.counts.congestion_risk : '—'}
+              detail={!loadKnown ? 'débit non mesuré par la source' : `${result.counts.congested} saturée(s) · ${result.counts.congestion_risk} à risque`}
               tone={result.counts.congested > 0 ? 'text-red-700' : 'text-slate-900'}
             />
             <Kpi
               icon={RadioTower}
               label="Brouillage"
-              value={result.counts.interference}
-              detail={`${result.clusters.length} groupe(s) entre sites voisins · ${result.counts.interference_not_assessable} non évaluable(s)`}
+              value={interferenceKnown ? result.counts.interference : '—'}
+              detail={!interferenceKnown ? 'SNR non mesuré par la source' : `${result.clusters.length} groupe(s) entre sites voisins · ${result.counts.interference_not_assessable} non évaluable(s)`}
               tone={result.counts.interference > 0 ? 'text-amber-700' : 'text-slate-900'}
             />
           </div>
@@ -248,9 +253,13 @@ export function SupervisionView({ refreshKey }: { refreshKey: string }) {
                                 : ''}
                             </div>
                             <div className="text-slate-500">
-                              Charge : {CONGESTION_LABEL[n.congestion.state].toLowerCase()}
-                              {n.congestion.load_pct !== null ? ` (${n.congestion.load_pct} %)` : ''} · Brouillage :{' '}
-                              {INTERFERENCE_LABEL[n.interference.state].toLowerCase()}
+                              {[
+                                n.congestion.state !== 'non_mesure' &&
+                                  `Charge : ${CONGESTION_LABEL[n.congestion.state].toLowerCase()}${n.congestion.load_pct !== null ? ` (${n.congestion.load_pct} %)` : ''}`,
+                                n.interference.state !== 'non_evaluable' && `Brouillage : ${INTERFERENCE_LABEL[n.interference.state].toLowerCase()}`,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
                             </div>
                           </td>
                           <td className="py-2 pr-3 max-w-[260px]">
@@ -289,15 +298,16 @@ export function SupervisionView({ refreshKey }: { refreshKey: string }) {
                                     <ul className="text-slate-600 font-mono space-y-0.5">
                                       {n.degradation.trends.map((t) => (
                                         <li key={t.metric}>
-                                          {t.label} {t.current} {t.unit} · {t.slope_per_h >= 0 ? '+' : ''}
-                                          {t.slope_per_h} {t.unit}/h · seuil {t.critical_level} {t.unit}
-                                          {t.eta_h !== null ? ` · ≈ ${t.eta_h} h` : ''}
+                                          {t.label} {fr(t.current)} {t.unit} ·{' '}
+                                          {t.recovering_from !== null ? `remonte depuis ${fr(t.recovering_from)} ${t.unit}` : `${signedFr(t.slope_per_h)} dB/h`} · seuil{' '}
+                                          {fr(t.critical_level)} {t.unit}
+                                          {t.eta_h !== null ? ` · ≈ ${fr(t.eta_h)} h` : ''}
                                         </li>
                                       ))}
                                     </ul>
                                   )}
-                                  <p className="text-slate-700">{n.congestion.summary}</p>
-                                  <p className="text-slate-700">{n.interference.summary}</p>
+                                  {n.congestion.state !== 'non_mesure' && <p className="text-slate-700">{n.congestion.summary}</p>}
+                                  {n.interference.state !== 'non_evaluable' && <p className="text-slate-700">{n.interference.summary}</p>}
                                   <p className="text-slate-500">
                                     Basé sur : {n.data_basis.join(' et ') || '—'}
                                     {n.failure_probability !== null
@@ -365,6 +375,20 @@ export function SupervisionView({ refreshKey }: { refreshKey: string }) {
             )}
           </div>
 
+          {silent.length > 0 && (
+            <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-2">
+              <h2 className="text-sm font-semibold text-slate-900">Sans signal depuis le début des données ({silent.length})</h2>
+              <p className="text-slate-600">
+                Ces liaisons étaient déjà coupées à la première alarme reçue et n’ont jamais retrouvé de signal : elles sont
+                probablement hors service, et ne sont donc pas classées parmi les urgences.
+              </p>
+              <p className="font-mono text-slate-900">{silent.map((n) => n.node_id).join(' · ')}</p>
+              <p className="text-slate-600">
+                {silent[0].actions[0]?.action} <span className="text-slate-500">— {silent[0].actions[0]?.team}</span>
+              </p>
+            </div>
+          )}
+
           <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-1.5 text-slate-600">
             <div className="font-semibold text-slate-900 inline-flex items-center gap-1.5">
               <Info className="w-3.5 h-3.5" aria-hidden />
@@ -402,7 +426,7 @@ export function TopInterventions({ refreshKey, onOpen }: { refreshKey: string; o
     return () => controller.abort();
   }, [refreshKey]);
 
-  const top = (result?.nodes ?? []).filter((n) => n.priority.level !== 'P4').slice(0, 6);
+  const top = (result?.nodes ?? []).filter((n) => n.priority.level !== 'P4').slice(0, 5);
 
   return (
     <div className="bg-white border border-slate-200 rounded-lg overflow-hidden text-xs">
@@ -434,6 +458,7 @@ export function TopInterventions({ refreshKey, onOpen }: { refreshKey: string; o
                 </span>
               </div>
               <div className="text-slate-700">{n.causes[0]?.label ?? '—'}</div>
+              <div className="text-slate-500">{n.degradation.summary}</div>
             </div>
             <div className="md:text-right md:max-w-[45%] text-slate-600">
               {n.actions[0] ? (
@@ -450,6 +475,13 @@ export function TopInterventions({ refreshKey, onOpen }: { refreshKey: string; o
           </div>
         ))}
       </div>
+      {result && result.counts.silent > 0 && (
+        <div className="px-5 py-2.5 border-t border-slate-100 text-slate-500">
+          À part : {result.counts.silent} liaison(s) sans signal depuis le début des données, probablement hors service (
+          {result.nodes.filter((n) => n.degradation.state === 'sans_signal').slice(0, 5).map((n) => n.node_id).join(', ')}
+          {result.counts.silent > 5 ? '…' : ''}).
+        </div>
+      )}
     </div>
   );
 }

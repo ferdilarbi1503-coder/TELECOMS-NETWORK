@@ -1,5 +1,5 @@
 import type { ExcelUploadResponse, SheetKind } from '../../shared/types';
-import type { InjectionFeedback } from '../components/Agent1LogsView';
+import type { InjectionFeedback } from '../components/SourcesView';
 
 export const MAX_EXCEL_BYTES = 5 * 1024 * 1024;
 export const SPREADSHEET_ACCEPT =

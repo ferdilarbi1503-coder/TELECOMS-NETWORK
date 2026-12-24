@@ -2,11 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import type { EquipmentLogEntry } from '../shared/types.js';
-import { checkRxModel, predictRxChange, rxFeatures, type RxSample } from '../server/agents/rxForecast.js';
+import { checkRxModel, predictRxChange, replayRx, rxFeatures, type RxSample } from '../server/agents/rxForecast.js';
 import { RX_FORECAST } from '../server/agents/rxForecastWeights.js';
+import { buildRxForecast, rxLevelState } from '../server/agents/rxForecastReport.js';
 import { parseEquipmentLogContent, runLogTrainingAgent } from '../server/agents/logTrainingAgent.js';
 import { runTheoreticalSimAgent, TECH_PRESETS } from '../server/agents/theoreticalSimAgent.js';
-import { runAnomalyDetectionAgent } from '../server/agents/anomalyDetectionAgent.js';
+import { DEFAULT_ANOMALY_THRESHOLDS, runAnomalyDetectionAgent } from '../server/agents/anomalyDetectionAgent.js';
+import { buildMeasurements } from '../server/reports/measurements.js';
 
 const T0 = Date.parse('2026-12-01T00:00:00Z');
 const series = (n: number, rx: (i: number) => number, stepMin = 5): RxSample[] =>
@@ -31,7 +33,7 @@ test('Rx features: gap to nominal, recent moves and spread, as in training', () 
 });
 
 test('Rx model: kept horizons beat persistence on the held-out days', () => {
-  assert.equal(RX_FORECAST.horizons.length, 36);
+  assert.equal(RX_FORECAST.horizons.at(-1)!.minutes, 1440);
   for (const h of RX_FORECAST.horizons) {
     assert.ok(h.rmse_test < h.rmse_persistence, `${h.minutes} min`);
     assert.ok(h.rmse_fade_test < h.rmse_fade_persistence, `${h.minutes} min, fades`);
@@ -39,14 +41,14 @@ test('Rx model: kept horizons beat persistence on the held-out days', () => {
   // Real fades of 9 to 15 dB vary: over the test days they come back by 9 dB on average in 60 min
   assert.ok(predictRxChange([-12, -2, -6, -9, 4], 60)! > 2, 'a fade is expected to recover in part');
   assert.ok(Math.abs(predictRxChange([0, 0, 0, 0, 0], 60)!) < 0.3, 'a calm link hardly moves');
-  assert.equal(predictRxChange([0, 0, 0, 0, 0], 61), null);
+  assert.equal(predictRxChange([0, 0, 0, 0, 0], 1441), null, 'not learnt past 24 h');
 });
 
 test('Rx model on the real links: used, and nothing shown for unmeasured metrics', () => {
   const { entries } = parseEquipmentLogContent(fs.readFileSync('data/openrainer_lepida_fh_real.csv', 'utf8'), 'openrainer.csv');
   const a1 = runLogTrainingAgent({ entries, detectedFormat: 'csv' });
   assert.equal(a1.training.rx_forecast?.links, 12);
-  assert.equal(a1.training.rx_forecast?.measured_on, 'jours de test');
+  assert.equal(a1.training.rx_forecast?.measured_on, 'données chargées', '24 h are enough to check the model');
   assert.equal(a1.training.trained, false, 'the throughput model stays untrained');
 
   const a3 = runAnomalyDetectionAgent(a1, runTheoreticalSimAgent(TECH_PRESETS.microwave_18ghz, a1));
@@ -80,4 +82,94 @@ test('Rx model outside its band: used only if it beats persistence on the loaded
   const kept = run(400, steps);
   assert.equal(kept.training.rx_forecast, null);
   assert.equal(kept.nodes[0].rx_forecast_basis, 'tendance');
+});
+
+test('Replay: a past forecast uses earlier samples only', () => {
+  const wave = (i: number) => -40 - 5 * Math.sin(i / 7);
+  const full = replayRx(series(200, wave), 60);
+  // Same past, different future: forecasts made before the change must not move
+  const changed = replayRx(series(200, (i) => (i < 150 ? wave(i) : -80)), 60);
+  const cut = T0 + 149 * 5 * 60_000;
+  const before = full.filter((p) => p.t <= cut + 60 * 60_000);
+  assert.ok(before.length > 50);
+  before.forEach((p, i) => assert.equal(changed[i].predicted, p.predicted));
+  assert.equal(full[0].t, T0 + (71 + 12) * 5 * 60_000, 'first forecast after 6 h, for one hour later');
+});
+
+test('Forecast report on the real links: predicted values next to measured ones', () => {
+  const { entries } = parseEquipmentLogContent(fs.readFileSync('data/openrainer_lepida_fh_real.csv', 'utf8'), 'openrainer.csv');
+  const r = buildRxForecast('openrainer', entries, 60, 'FH-LEPIDA-275');
+  assert.equal(r.links.length, 12);
+  assert.deepEqual(r.without_forecast, []);
+  const s = r.scores[r.horizons_min.indexOf(60)];
+  // Same figures as an independent numpy replay of the source file
+  assert.deepEqual([s.loaded?.n, s.loaded?.rmse_model_db, s.loaded?.rmse_persistence_db], [2412, 8.55, 9.62]);
+  assert.ok(r.links.every((l) => l.steps.every((x) => x !== null && x.low_dbm <= x.rx_dbm + 0.5 && x.high_dbm >= x.rx_dbm - 0.5)));
+
+  assert.equal(r.detail?.node_id, 'FH-LEPIDA-275');
+  const measured = new Map(r.detail!.measured.map((m) => [m.t, m.rx_dbm]));
+  assert.ok(r.detail!.replay.length > 150);
+  for (const p of r.detail!.replay) assert.equal(measured.get(p.t), p.measured_dbm);
+  assert.ok(r.detail!.replay.some((p) => Math.abs(p.predicted_dbm - p.measured_dbm) > 1), 'predictions are not copies');
+  assert.ok(r.detail!.forecast.every((f) => f.t > r.links[0].measured_at));
+});
+
+test('Forecast report: equipment without a forecast is listed with the reason', () => {
+  const rows = series(80, () => -70).map((s) => `${new Date(s.t).toISOString()},GNB-01,nr_3500mhz,40,${s.rx}`);
+  const short = series(10, () => -40).map((s) => `${new Date(s.t).toISOString()},FH-Y-01,microwave_18ghz,20,${s.rx}`);
+  const { entries } = parseEquipmentLogContent(['timestamp,node_id,tech_type,tx_power_dbm,rx_power_dbm', ...rows, ...short].join('\n'), 'x.csv');
+  const r = buildRxForecast('x', entries);
+  assert.deepEqual([r.links.length, r.detail], [0, null]);
+  assert.deepEqual(r.without_forecast.flatMap((w) => w.nodes).sort(), ['FH-Y-01', 'GNB-01']);
+  assert.deepEqual([-95, -65, -52, -45].map((v) => rxLevelState(v, -40, -90, { risk_db: -10, critique_db: -20 })), ['critique', 'majeure', 'mineure', 'normal']);
+});
+
+test('Free horizon: any minute up to 24 h gives its own value', () => {
+  const f = [-12, -2, -6, -9, 4];
+  const at = (m: number) => predictRxChange(f, m)!;
+  near(at(62), at(60) + 0.4 * (at(65) - at(60)));
+  near(at(2), 0.4 * at(5));
+  assert.equal(new Set([1, 7, 45, 60, 100, 360, 1000, 1440].map((m) => at(m).toFixed(4))).size, 8);
+
+  const { entries } = parseEquipmentLogContent(fs.readFileSync('data/openrainer_lepida_fh_real.csv', 'utf8'), 'openrainer.csv');
+  const link = (m: number) => runLogTrainingAgent({ entries, detectedFormat: 'csv', horizonMinutes: m }).nodes.find((n) => n.node_id === 'FH-LEPIDA-275')!;
+  const values = [7, 60, 100, 360, 1440].map((m) => {
+    const n = link(m);
+    assert.equal(n.forecast_minutes.at(-1), m, 'ends exactly at the chosen horizon');
+    assert.equal(n.rx_forecast_basis, 'modele', `${m} min`);
+    const r = buildRxForecast('x', entries, m, 'FH-LEPIDA-275');
+    assert.equal(r.horizons_min.at(-1), m);
+    const shown = r.links.find((l) => l.node_id === 'FH-LEPIDA-275')!.steps.at(-1)!;
+    assert.equal(shown.rx_dbm, n.predicted_rx_dbm.at(-1), 'same value on every screen');
+    assert.equal(r.detail!.forecast.at(-1)!.rx_dbm, shown.rx_dbm);
+    return shown.rx_dbm;
+  });
+  assert.equal(new Set(values).size, values.length, values.join(' '));
+});
+
+test('Verdicts use the usual level of each link, never the preset power or sensitivity', () => {
+  const run = (n: number, value: (i: number) => [number, number]) => {
+    const rows = Array.from({ length: n }, (_, i) => `${new Date(T0 + i * 300_000).toISOString()},FH-Z-01,microwave_18ghz,${value(i).join(',')}`);
+    const { entries } = parseEquipmentLogContent(['timestamp,node_id,tech_type,tx_power_dbm,rx_power_dbm', ...rows].join('\n'), 'z.csv');
+    const a1 = runLogTrainingAgent({ entries, detectedFormat: 'csv' });
+    const a3 = runAnomalyDetectionAgent(a1, runTheoreticalSimAgent(TECH_PRESETS.microwave_18ghz, a1));
+    return { entries, a1, a: a3.assessments[0] };
+  };
+  // 12 dBm and -70 dBm are far from the preset (24 dBm, -64 dBm), but constant: a healthy link
+  assert.equal(run(100, () => [12, -70]).a.status, 'normal');
+  // Power lowered at an unchanged level is an adjustment; with a falling level it is a fault
+  assert.equal(run(100, (i) => (i < 90 ? [20, -45] : [15, -45])).a.status, 'normal');
+  assert.equal(run(100, (i) => (i < 90 ? [20, -45] : [15, -50])).a.status, 'critique');
+  assert.equal(run(100, (i) => [20, i < 98 ? -45 : -57]).a.status, 'risk');
+  // Too short to know the usual level: only the outage level counts
+  const short = run(10, () => [12, -70]).a;
+  assert.deepEqual([short.status, short.uncertainty_status], ['normal', 'insuffisant']);
+  assert.equal(run(10, () => [12, -95]).a.status, 'critique');
+
+  const { entries, a1 } = run(400, () => [12, -70]);
+  const m = buildMeasurements('fh-z-01', entries, a1, DEFAULT_ANOMALY_THRESHOLDS);
+  assert.deepEqual(m.series.map((s) => s.metric), ['rx_power_dbm', 'tx_power_dbm'], 'only what is measured');
+  assert.equal(m.series[0].points.length, 289, 'last 24 h');
+  assert.deepEqual(m.series[0].limits.map((l) => l.value), [-80, -90, -90]);
+  assert.deepEqual(buildMeasurements('unknown', entries, a1, DEFAULT_ANOMALY_THRESHOLDS).series, []);
 });

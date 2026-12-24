@@ -1,3 +1,4 @@
+import { formatHorizon } from '../../shared/horizon.js';
 import type {
   Agent1Result,
   Agent2Result,
@@ -9,13 +10,16 @@ import type {
   NodeAnomalyAssessment,
   Priority,
   UncertaintyStatus,
+  UsualMetric,
 } from '../../shared/types.js';
 import { clip } from '../rng.js';
 import { systemOf } from './equipmentDetection.js';
+import { rxFloorDbm } from './theoreticalSimAgent.js';
 
 export const DEFAULT_ANOMALY_THRESHOLDS: AnomalyThresholds = {
-  rx_delta_risk_db: -3,
-  rx_delta_critique_db: -6,
+  // Same drops as the alarms derived from the levels (minor ≥ 10 dB, major ≥ 20 dB)
+  rx_delta_risk_db: -10,
+  rx_delta_critique_db: -20,
   tx_delta_risk_db: -1.5,
   tx_delta_critique_db: -3.5,
   snr_delta_risk_db: -3,
@@ -39,8 +43,8 @@ function sanitizeThresholds(custom?: Partial<AnomalyThresholds>): AnomalyThresho
   const num = (v: number, fallback: number, min: number, max: number) =>
     Number.isFinite(v) ? clip(v, min, max) : fallback;
 
-  const rxRisk = num(merged.rx_delta_risk_db, -3, -20, -0.5);
-  const rxCrit = Math.min(rxRisk - 0.5, num(merged.rx_delta_critique_db, -6, -30, -1));
+  const rxRisk = num(merged.rx_delta_risk_db, -10, -30, -0.5);
+  const rxCrit = Math.min(rxRisk - 0.5, num(merged.rx_delta_critique_db, -20, -50, -1));
   const txRisk = num(merged.tx_delta_risk_db, -1.5, -15, -0.2);
   const txCrit = Math.min(txRisk - 0.5, num(merged.tx_delta_critique_db, -3.5, -20, -0.5));
   const snrRisk = num(merged.snr_delta_risk_db, -3, -20, -0.5);
@@ -74,6 +78,17 @@ function sanitizeThresholds(custom?: Partial<AnomalyThresholds>): AnomalyThresho
   };
 }
 
+const METRIC_LABELS: Record<string, string> = {
+  rx_power_dbm: 'niveau reçu',
+  tx_power_dbm: 'puissance émise',
+  snr_db: 'SNR',
+  throughput_mbps: 'débit',
+  ber: 'BER',
+  latency_ms: 'latence',
+  packet_loss_pct: 'perte de paquets',
+  temperature_c: 'température',
+};
+
 function worstLevel(a: HealthLevel, b: HealthLevel): HealthLevel {
   const rank: Record<HealthLevel, number> = { normal: 0, risk: 1, critique: 2 };
   return rank[a] >= rank[b] ? a : b;
@@ -85,6 +100,12 @@ function levelToPriority(level: HealthLevel): Priority {
   return 'low';
 }
 
+/**
+ * Each measurement is compared with the equipment's own usual value. The link budget only serves
+ * as a reference for the synthetic set, whose parameters are all known: on real equipment the
+ * nominal power and the antenna gains are preset defaults, and comparing with them would flag
+ * healthy links.
+ */
 export function runAnomalyDetectionAgent(
   agent1: Agent1Result,
   agent2: Agent2Result,
@@ -107,6 +128,21 @@ export function runAnomalyDetectionAgent(
     const originFor = (field: string): DataOrigin =>
       missing.has(field) ? 'imputed_default' : 'measured_log';
 
+    const synthetic = agent1.origin === 'sample_synthetic';
+    const basis: MetricDelta['reference_basis'] = synthetic ? 'theorique' : 'habituel';
+    const ref = (metric: UsualMetric, budget: number): number | null => (synthetic ? budget : (node.usual?.[metric] ?? null));
+    const minus = (value: number, reference: number | null) => (reference === null ? 0 : value - reference);
+    const refs: Record<UsualMetric, number | null> = {
+      rx_power_dbm: ref('rx_power_dbm', theo.theoretical_rx_dbm),
+      tx_power_dbm: ref('tx_power_dbm', theo.expected_tx_dbm),
+      snr_db: ref('snr_db', theo.theoretical_snr_db),
+      throughput_mbps: ref('throughput_mbps', Number(Math.min(theo.effective_capacity_mbps, m.capacity_mbps).toFixed(1))),
+      ber: ref('ber', theo.theoretical_ber),
+      latency_ms: ref('latency_ms', theo.theoretical_latency_ms),
+    };
+    const comparable = (Object.keys(refs) as UsualMetric[]).some((k) => !missing.has(k) && refs[k] !== null);
+    const against = synthetic ? 'au bilan théorique' : 'au niveau habituel';
+
     // Uncertainty evaluation: avoid categorical alerts on insufficient/imputed data
     const uncertaintyReasons: string[] = [];
     if (node.sample_count < th.min_samples_for_categorical) {
@@ -114,15 +150,15 @@ export function runAnomalyDetectionAgent(
         `Historique insuffisant (${node.sample_count} échantillon(s) < minimum ${th.min_samples_for_categorical} requis pour un verdict catégorique).`
       );
     }
+    if (!comparable) {
+      uncertaintyReasons.push(
+        'Niveau habituel inconnu (il faut environ 6 h de mesures) : seuls les seuils fixes sont vérifiés.'
+      );
+    }
     const criticalMissing = node.missing_critical_fields ?? [];
     if (criticalMissing.length > 0) {
       uncertaintyReasons.push(
-        `Mesure(s) absente(s) dans le dernier log (valeurs de repli exclues des alertes catégoriques) : ${criticalMissing.join(', ')}.`
-      );
-    }
-    if (theo.inferred_parameters.length > 0) {
-      uncertaintyReasons.push(
-        `Paramètre(s) de liaison inféré(s) depuis le preset théorique : ${theo.inferred_parameters.join(', ')}.`
+        `Non mesuré par la source, donc non vérifié : ${criticalMissing.map((f) => METRIC_LABELS[f] ?? f).join(', ')}.`
       );
     }
     if (node.rx_forecast_basis === 'tendance') {
@@ -132,27 +168,30 @@ export function runAnomalyDetectionAgent(
     }
 
     const uncertaintyStatus: UncertaintyStatus =
-      node.sample_count < th.min_samples_for_categorical || criticalMissing.length >= 3
+      node.sample_count < th.min_samples_for_categorical || !comparable
         ? 'insuffisant'
-        : criticalMissing.length > 0 || theo.inferred_parameters.length > 0 || !agent1.training.trained
+        : criticalMissing.length > 0
           ? 'partiel'
           : 'suffisant';
 
     // 1. Rx Power delta (dB)
     const rxMissing = missing.has('rx_power_dbm');
-    const rxDelta = m.rx_power_dbm - theo.theoretical_rx_dbm;
+    const rxFloor = rxFloorDbm(node.tech_type, m.modulation);
+    const rxDelta = minus(m.rx_power_dbm, refs.rx_power_dbm);
     const rxStatus: HealthLevel = rxMissing
       ? 'normal'
-      : rxDelta <= th.rx_delta_critique_db || m.rx_power_dbm <= theo.params.rx_sensitivity_dbm + 4
+      : rxDelta <= th.rx_delta_critique_db || m.rx_power_dbm <= rxFloor
         ? 'critique'
-        : rxDelta <= th.rx_delta_risk_db || pRx - theo.theoretical_rx_dbm <= th.rx_delta_risk_db - 1
+        : rxDelta <= th.rx_delta_risk_db || pRx <= rxFloor || minus(pRx, refs.rx_power_dbm) <= th.rx_delta_risk_db
           ? 'risk'
           : 'normal';
 
     // 2. Tx Power delta (dB)
     const txMissing = missing.has('tx_power_dbm');
-    const txDelta = m.tx_power_dbm - theo.expected_tx_dbm;
-    const txStatus: HealthLevel = txMissing
+    const txDelta = minus(m.tx_power_dbm, refs.tx_power_dbm);
+    // On a real link, less power with a normal received level is an adjustment (ATPC), not a fault
+    const txAdjusted = !synthetic && !rxMissing && rxDelta > th.tx_delta_risk_db;
+    const txStatus: HealthLevel = txMissing || txAdjusted
       ? 'normal'
       : txDelta <= th.tx_delta_critique_db
         ? 'critique'
@@ -162,7 +201,7 @@ export function runAnomalyDetectionAgent(
 
     // 3. SNR / SINR delta (dB)
     const snrMissing = missing.has('snr_db');
-    const snrDelta = m.snr_db - theo.theoretical_snr_db;
+    const snrDelta = minus(m.snr_db, refs.snr_db);
     const snrStatus: HealthLevel = snrMissing
       ? 'normal'
       : snrDelta <= th.snr_delta_critique_db || m.snr_db < th.snr_abs_critique_db
@@ -171,12 +210,11 @@ export function runAnomalyDetectionAgent(
           ? 'risk'
           : 'normal';
 
-    // 4. Throughput vs Theoretical Effective Capacity (consistent delta & delta_pct reference)
+    // 4. Throughput: judged on the load; the gap to the reference is shown only
     const thrMissing = missing.has('throughput_mbps');
     const util = m.throughput_mbps / Math.max(m.capacity_mbps, 1);
-    const thrTheoRef = Math.min(theo.effective_capacity_mbps, m.capacity_mbps);
-    const thrDelta = m.throughput_mbps - thrTheoRef;
-    const thrGapPct = (thrDelta / Math.max(thrTheoRef, 1)) * 100;
+    const thrDelta = minus(m.throughput_mbps, refs.throughput_mbps);
+    const thrGapPct = (thrDelta / Math.max(refs.throughput_mbps ?? 1, 1)) * 100;
     const thrStatus: HealthLevel = thrMissing
       ? 'normal'
       : util >= th.util_critique || pThr / Math.max(m.capacity_mbps, 1) >= Math.min(0.98, th.util_critique + 0.03)
@@ -195,10 +233,10 @@ export function runAnomalyDetectionAgent(
           ? 'risk'
           : 'normal';
 
-    // 6. Latency vs M/M/1 theoretical latency (with absolute ms floor to protect sub-ms radio links)
+    // 6. Latency (with an absolute ms floor to protect sub-ms radio links)
     const latMissing = missing.has('latency_ms');
-    const latDelta = m.latency_ms - theo.theoretical_latency_ms;
-    const latRatio = m.latency_ms / Math.max(theo.theoretical_latency_ms, 0.5);
+    const latDelta = minus(m.latency_ms, refs.latency_ms);
+    const latRatio = refs.latency_ms === null ? 1 : m.latency_ms / Math.max(refs.latency_ms, 0.5);
     // Where the expected latency already exceeds the risk threshold (2G data: ~100 ms),
     // the absolute thresholds apply to the excess over it
     const latBase = theo.theoretical_latency_ms >= th.latency_risk_ms ? theo.theoretical_latency_ms : 0;
@@ -219,14 +257,15 @@ export function runAnomalyDetectionAgent(
         measured: m.rx_power_dbm,
         predicted: pRx,
         predicted_basis: node.rx_forecast_basis,
-        theoretical: theo.theoretical_rx_dbm,
+        reference: refs.rx_power_dbm,
+        reference_basis: basis,
         measured_origin: originFor('rx_power_dbm'),
         delta: Number(rxDelta.toFixed(2)),
         delta_pct: null,
         unit: 'dBm',
         status: rxStatus,
         threshold_risk: `Δ ≤ ${th.rx_delta_risk_db} dB`,
-        threshold_critique: `Δ ≤ ${th.rx_delta_critique_db} dB`,
+        threshold_critique: `Δ ≤ ${th.rx_delta_critique_db} dB ou ≤ ${rxFloor} dBm`,
         rule_id: 'RULE-RX-01',
         insufficient_data: rxMissing,
       },
@@ -236,7 +275,8 @@ export function runAnomalyDetectionAgent(
         measured: m.tx_power_dbm,
         predicted: null,
         predicted_basis: null,
-        theoretical: theo.expected_tx_dbm,
+        reference: refs.tx_power_dbm,
+        reference_basis: basis,
         measured_origin: originFor('tx_power_dbm'),
         delta: Number(txDelta.toFixed(2)),
         delta_pct: null,
@@ -253,7 +293,8 @@ export function runAnomalyDetectionAgent(
         measured: m.snr_db,
         predicted: pSnr,
         predicted_basis: 'tendance',
-        theoretical: theo.theoretical_snr_db,
+        reference: refs.snr_db,
+        reference_basis: basis,
         measured_origin: originFor('snr_db'),
         delta: Number(snrDelta.toFixed(2)),
         delta_pct: null,
@@ -266,11 +307,12 @@ export function runAnomalyDetectionAgent(
       },
       {
         metric: 'throughput_mbps',
-        label: 'Débit (vs Capacité utile théo.)',
+        label: 'Débit',
         measured: m.throughput_mbps,
         predicted: pThr,
         predicted_basis: agent1.training.trained ? 'modele' : 'tendance',
-        theoretical: Number(thrTheoRef.toFixed(1)),
+        reference: refs.throughput_mbps,
+        reference_basis: basis,
         measured_origin: originFor('throughput_mbps'),
         delta: Number(thrDelta.toFixed(1)),
         delta_pct: Number(thrGapPct.toFixed(1)),
@@ -287,12 +329,13 @@ export function runAnomalyDetectionAgent(
         measured: m.ber,
         predicted: null,
         predicted_basis: null,
-        theoretical: theo.theoretical_ber,
+        reference: refs.ber,
+        reference_basis: basis,
         measured_origin: originFor('ber'),
         delta: Number(
           (
             Math.log10(Math.max(m.ber, 1e-12)) -
-            Math.log10(Math.max(theo.theoretical_ber, 1e-12))
+            Math.log10(Math.max(refs.ber ?? m.ber, 1e-12))
           ).toFixed(2)
         ),
         delta_pct: null,
@@ -305,14 +348,15 @@ export function runAnomalyDetectionAgent(
       },
       {
         metric: 'latency_ms',
-        label: 'Latence (vs M/M/1 théorique)',
+        label: 'Latence',
         measured: m.latency_ms,
         predicted: pLat,
         predicted_basis: 'tendance',
-        theoretical: theo.theoretical_latency_ms,
+        reference: refs.latency_ms,
+        reference_basis: basis,
         measured_origin: originFor('latency_ms'),
         delta: Number(latDelta.toFixed(2)),
-        delta_pct: Number(((latDelta / Math.max(theo.theoretical_latency_ms, 0.5)) * 100).toFixed(1)),
+        delta_pct: Number(((latDelta / Math.max(refs.latency_ms ?? 1, 0.5)) * 100).toFixed(1)),
         unit: 'ms',
         status: latStatus,
         threshold_risk: `≥ ${th.latency_risk_ms} ms ou (Δ≥8 ms & ×2)`,
@@ -324,7 +368,11 @@ export function runAnomalyDetectionAgent(
 
     // An imputed default is neither a measurement nor a base for a forecast
     for (const d of deltas) {
-      if (!d.insufficient_data) continue;
+      if (!d.insufficient_data) {
+        if (d.reference === null) d.reference_basis = d.delta = d.delta_pct = null;
+        continue;
+      }
+      d.reference = d.reference_basis = null;
       d.measured = d.predicted = d.predicted_basis = d.delta = d.delta_pct = null;
     }
 
@@ -352,21 +400,23 @@ export function runAnomalyDetectionAgent(
         metric: 'tx_power_dbm',
         level: txStatus,
         data_basis: 'mixed',
-        summary: `Puissance Tx inférieure de ${Math.abs(txDelta).toFixed(1)} dB à la valeur théorique`,
-        evidence: `Mesuré ${m.tx_power_dbm} dBm vs théorique ${theo.expected_tx_dbm} dBm (Temp ${m.temperature_c}°C)`,
+        summary: `Puissance émise inférieure de ${Math.abs(txDelta).toFixed(1)} dB ${against}`,
+        evidence: `Mesuré ${m.tx_power_dbm} dBm, référence ${refs.tx_power_dbm} dBm${missing.has('temperature_c') ? '' : ` (température ${m.temperature_c} °C)`}`,
       });
       actions.push({
         priority: levelToPriority(txStatus),
         action: `Inspecter / remplacer l’unité radio (${radioUnit}) sur ${node.node_id}, contrôler la température${isAccess ? ' et le ROS (VSWR) du feeder' : ''}.`,
-        command: `NMS> diagnostic tx-power --node ${node.node_id} --unit ${isAccess ? 'rru' : 'odu'} --temp-threshold 65`,
         eta_before_failure_min: node.time_to_critical_min,
-        expected_impact: 'Restaure +3 à +5 dB de bilan de liaison et élimine le risque de coupure brute.',
+        expected_impact: 'Rétablit la puissance émise habituelle.',
       });
     } else if (rxStatus !== 'normal' && txStatus === 'normal') {
+      const isDown = m.rx_power_dbm <= rxFloor;
       // Rain attenuation matters on microwave links only (negligible below 6 GHz)
-      const isStorm = !isAccess && node.rx_drift_db_per_h < -0.5;
+      const isStorm = !isDown && !isAccess && node.rx_drift_db_per_h < -0.5;
       rootCauses.push(
-        isStorm
+        isDown
+          ? 'Signal perdu : évanouissement profond, équipement distant arrêté ou panne radio'
+          : isStorm
           ? 'Affaiblissement propagatif rapide (pluie intense ITU-R / fading multipath ou obstruction Fresnel)'
           : isAccess
             ? 'Perte sur le trajet RF : tilt ou azimut d’antenne modifié, connecteur ou jarretière RF dégradé, obstruction'
@@ -374,25 +424,28 @@ export function runAnomalyDetectionAgent(
       );
       anomalies.push({
         rule_id: 'RULE-RX-01',
-        code: isStorm ? 'RAIN_FADE_RISK' : 'RX_PATH_LOSS',
+        code: isDown ? 'RX_SIGNAL_LOST' : isStorm ? 'RAIN_FADE_RISK' : 'RX_PATH_LOSS',
         metric: 'rx_power_dbm',
         level: rxStatus,
         data_basis: 'mixed',
-        summary: `Perte supplémentaire de ${Math.abs(rxDelta).toFixed(1)} dB sur le trajet Rx`,
-        evidence: `Mesuré ${m.rx_power_dbm} dBm vs théorique ${theo.theoretical_rx_dbm} dBm (dérive ${node.rx_drift_db_per_h.toFixed(2)} dB/h)`,
+        summary: refs.rx_power_dbm === null
+          ? `Niveau reçu ${m.rx_power_dbm} dBm, sous le seuil de coupure (${rxFloor} dBm)`
+          : rxDelta <= th.rx_delta_risk_db || isDown
+            ? `Niveau reçu inférieur de ${Math.abs(rxDelta).toFixed(1)} dB ${against}`
+            : `Niveau reçu prévu à ${pRx.toFixed(1)} dBm dans ${formatHorizon(agent1.horizon_minutes)}`,
+        evidence: `Mesuré ${m.rx_power_dbm} dBm, référence ${refs.rx_power_dbm ?? '—'} dBm (dérive ${node.rx_drift_db_per_h.toFixed(2)} dB/h)`,
       });
       actions.push({
         priority: levelToPriority(rxStatus),
         action: isAccess
           ? `Vérifier tilt/azimut d’antenne, connecteurs et ROS (VSWR) sur ${node.node_id}.`
+          : isDown
+            ? `Basculer le trafic de ${node.node_id} sur un chemin de secours s’il existe, puis contrôler les deux extrémités (ODU, alimentation).`
           : isStorm
             ? `Activer la modulation adaptative (ACM) et basculer le trafic critique sur un lien de secours.`
             : `Planifier une vérification du pointage d’antenne et des connecteurs RF sur ${node.node_id}.`,
-        command: isAccess
-          ? `NMS> check-vswr --node ${node.node_id} && check-antenna-tilt`
-          : `NMS> acm set --node ${node.node_id} --mode robust --fallback QPSK && check-link`,
         eta_before_failure_min: node.time_to_critical_min,
-        expected_impact: 'Maintient la disponibilité au-dessus de 99,9% malgré le fading.',
+        expected_impact: isDown ? 'Rétablit le service.' : 'Garde la liaison en service pendant l’affaiblissement.',
       });
     }
 
@@ -404,15 +457,14 @@ export function runAnomalyDetectionAgent(
         metric: 'snr_db',
         level: snrStatus,
         data_basis: 'mixed',
-        summary: `SNR dégradé de ${Math.abs(snrDelta).toFixed(1)} dB malgré un niveau Rx nominal`,
-        evidence: `SNR mesuré ${m.snr_db} dB vs théorique ${theo.theoretical_snr_db} dB (prédit ${pSnr} dB)`,
+        summary: `SNR ${m.snr_db} dB${refs.snr_db === null ? '' : `, inférieur de ${Math.abs(snrDelta).toFixed(1)} dB ${against}`}, malgré un niveau reçu normal`,
+        evidence: `Mesuré ${m.snr_db} dB, référence ${refs.snr_db ?? '—'} dB (prévu ${pSnr} dB)`,
       });
       actions.push({
         priority: levelToPriority(snrStatus),
         action: `Réallouer le canal fréquentiel / activer le filtrage ICIC sur ${node.node_id}.`,
-        command: `NMS> rf spectrum-scan --node ${node.node_id} --shift-channel auto`,
         eta_before_failure_min: node.time_to_critical_min,
-        expected_impact: 'Gain typique de +4 à +7 dB de SINR et baisse immédiate du BER.',
+        expected_impact: 'Réduit le brouillage et le taux d’erreur.',
       });
     } else if (snrStatus !== 'normal' && rxStatus !== 'normal') {
       anomalies.push({
@@ -422,7 +474,7 @@ export function runAnomalyDetectionAgent(
         level: snrStatus,
         data_basis: 'mixed',
         summary: `Chute combinée du SNR (${m.snr_db} dB, prévu ${pSnr} dB)`,
-        evidence: `Écart théorique ${snrDelta.toFixed(1)} dB · dérive ${node.snr_drift_db_per_h.toFixed(2)} dB/h`,
+        evidence: `Écart ${snrDelta.toFixed(1)} dB par rapport ${against} · dérive ${node.snr_drift_db_per_h.toFixed(2)} dB/h`,
       });
     }
 
@@ -434,15 +486,14 @@ export function runAnomalyDetectionAgent(
         metric: 'ber',
         level: berStatus,
         data_basis: 'measured',
-        summary: `BER mesuré ${m.ber.toExponential(2)} (théorique ${theo.theoretical_ber.toExponential(2)})`,
-        evidence: `Perte de paquets associée : ${m.packet_loss_pct.toFixed(2)}%`,
+        summary: `BER mesuré ${m.ber.toExponential(2)} (seuil ${th.ber_risk.toExponential(0)})`,
+        evidence: missing.has('packet_loss_pct') ? 'Perte de paquets non mesurée' : `Perte de paquets associée : ${m.packet_loss_pct.toFixed(2)} %`,
       });
       // Ensure a standalone action exists even when only BER crossed its threshold
       if (txStatus === 'normal' && rxStatus === 'normal' && snrStatus === 'normal') {
         actions.push({
           priority: levelToPriority(berStatus),
           action: `Vérifier les compteurs FEC/CRC, connecteurs et synchro horloge sur ${node.node_id}.`,
-          command: `NMS> counters fec-crc --node ${node.node_id} --verify-sync`,
           eta_before_failure_min: node.time_to_critical_min,
           expected_impact: 'Isole les erreurs binaires résiduelles avant dégradation visible des paquets.',
         });
@@ -457,15 +508,14 @@ export function runAnomalyDetectionAgent(
         metric: thrStatus === 'critique' ? 'throughput_mbps' : 'latency_ms',
         level: worstLevel(thrStatus, latStatus),
         data_basis: 'mixed',
-        summary: `Charge ${(util * 100).toFixed(1)}% · Latence ${m.latency_ms} ms (théo ${theo.theoretical_latency_ms} ms)`,
-        evidence: `Prédiction à +${agent1.horizon_minutes} min : ${pThr.toFixed(0)} Mbps / ${pLat.toFixed(1)} ms`,
+        summary: `Charge ${(util * 100).toFixed(1)}% · Latence ${latMissing ? 'non mesurée' : `${m.latency_ms} ms`}`,
+        evidence: `Prédiction à +${formatHorizon(agent1.horizon_minutes)} : ${pThr.toFixed(0)} Mbps / ${pLat.toFixed(1)} ms`,
       });
       actions.push({
         priority: levelToPriority(worstLevel(thrStatus, latStatus)),
         action: `Délestage / rééquilibrage MPLS et priorité au trafic critique sur ${node.node_id}.`,
-        command: `NMS> reroute --src ${node.node_id} --offload-pct 30 --priority strict`,
         eta_before_failure_min: node.time_to_critical_min,
-        expected_impact: 'Ramène la charge ρ sous 0,70 et divise la latence M/M/1 par ~2,5.',
+        expected_impact: 'Ramène la charge et la latence sous les seuils.',
       });
     }
 
@@ -476,8 +526,7 @@ export function runAnomalyDetectionAgent(
       );
       actions.unshift({
         priority: 'medium',
-        action: `Collecter au moins ${th.min_samples_for_categorical} relevés complets (Tx, Rx, SNR, débit, BER, latence) sur ${node.node_id} avant toute intervention lourde.`,
-        command: `NMS> telemetry collect --node ${node.node_id} --interval 5m --count ${th.min_samples_for_categorical}`,
+        action: `Collecter environ 6 h de mesures sur ${node.node_id} pour connaître son niveau habituel avant toute intervention lourde.`,
         eta_before_failure_min: null,
         expected_impact: 'Permet de lever l’incertitude et d’éviter une fausse alerte ou un faux négatif.',
       });
@@ -487,17 +536,17 @@ export function runAnomalyDetectionAgent(
       actions.push({
         priority: 'low',
         action: `Maintenir la surveillance nominale sur ${node.node_id}.`,
-        command: `NMS> monitor --node ${node.node_id} --interval 5m`,
         eta_before_failure_min: null,
-        expected_impact: 'Aucune dérive détectée par rapport au modèle théorique.',
+        expected_impact: 'Aucun écart anormal détecté.',
       });
     }
 
-    // Weighted severity score 0..100 (only penalizes measured fields)
+    // Severity score 0..100 (only penalizes measured fields): a drop at the critical threshold counts 70
+    const share = (delta: number, critical: number) => Math.max(0, delta / critical) * 70;
     const score = clip(
-      (rxMissing ? 0 : Math.max(0, -rxDelta) * 5.2) +
-        (txMissing ? 0 : Math.max(0, -txDelta) * 7.5) +
-        (snrMissing ? 0 : Math.max(0, -snrDelta) * 4.8) +
+      (rxMissing ? 0 : m.rx_power_dbm <= rxFloor ? 100 : share(rxDelta, th.rx_delta_critique_db)) +
+        (txMissing || txAdjusted ? 0 : share(txDelta, th.tx_delta_critique_db)) +
+        (snrMissing ? 0 : share(snrDelta, th.snr_delta_critique_db)) +
         (!thrMissing && util > 0.7 ? (util - 0.7) * 110 : 0) +
         (!berMissing ? (m.ber >= th.ber_critique ? 28 : m.ber >= th.ber_risk ? 14 : 0) : 0) +
         (!latMissing && latRatio > 1.8 ? Math.min(20, (latRatio - 1.8) * 10) : 0),
@@ -517,7 +566,7 @@ export function runAnomalyDetectionAgent(
       root_causes:
         rootCauses.length > 0
           ? rootCauses
-          : ['Fonctionnement conforme aux formules théoriques'],
+          : [synthetic ? 'Fonctionnement conforme au bilan théorique' : 'Fonctionnement habituel'],
       anomalies,
       preventive_actions: actions,
       time_to_critical_min: node.time_to_critical_min,
@@ -556,7 +605,6 @@ export function runAnomalyDetectionAgent(
         status: a.status,
         priority: act.priority,
         action: act.action,
-        command: act.command,
         eta_before_failure_min: act.eta_before_failure_min,
       }))
     )

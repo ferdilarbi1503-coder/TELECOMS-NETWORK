@@ -8,8 +8,8 @@ import { runTheoreticalSimAgent, TECH_PRESETS } from '../server/agents/theoretic
 import { runAnomalyDetectionAgent } from '../server/agents/anomalyDetectionAgent.js';
 import { runSupervisor } from '../server/agents/supervisorAgent.js';
 
-function supervise(entries: ReturnType<typeof generateSampleEquipmentLogs>, alarms: AlarmEvent[] = []) {
-  const agent1 = runLogTrainingAgent({ entries, detectedFormat: 'sample' });
+function supervise(entries: ReturnType<typeof generateSampleEquipmentLogs>, alarms: AlarmEvent[] = [], detectedFormat: 'sample' | 'csv' = 'sample') {
+  const agent1 = runLogTrainingAgent({ entries, detectedFormat });
   const agent3 = runAnomalyDetectionAgent(agent1, runTheoreticalSimAgent(TECH_PRESETS.microwave_18ghz, agent1));
   return runSupervisor({ sourceName: 'test', entries, agent1, agent3, alarms, prediction: null, equipment: [] });
 }
@@ -63,13 +63,59 @@ test('Supervisor never invents neighbours, SNR or load', () => {
   const csv = fs.readFileSync('data/openrainer_lepida_fh_real.csv', 'utf8');
   const real = parseEquipmentLogContent(csv, 'openrainer.csv').entries;
   assert.ok(real.every((e) => e.site_lat !== undefined && e.peer_lat !== undefined));
-  const r = supervise(real);
+  const r = supervise(real, [], 'csv');
   assert.equal(r.neighbour_basis, 'coordonnées');
   assert.ok(r.nodes.every((n) => n.interference.state === 'non_evaluable'));
   assert.ok(r.nodes.every((n) => n.congestion.state === 'non_mesure'));
   const outage = r.nodes.find((n) => n.node_id === 'FH-LEPIDA-70')!; // RSL -100 dBm
   assert.equal(outage.degradation.state, 'en_panne');
   assert.equal(outage.priority.level, 'P1');
+
+  // A fade already rising again (−97 dBm, back at −76): degraded, but no time left is announced
+  const rising = r.nodes.find((n) => n.node_id === 'FH-LEPIDA-275')!;
+  assert.equal(rising.degradation.state, 'degradation');
+  assert.equal(rising.degradation.eta_h, null);
+  assert.match(rising.degradation.summary, /Il remonte/);
+});
+
+test('Supervisor announces the time left only while the level is still falling', () => {
+  const link = generateSampleEquipmentLogs().filter((e) => e.node_id === 'FH-RABAT-01').slice(-24);
+  const start = Date.parse(link[0].timestamp);
+  const withRx = (rx: (i: number) => number) =>
+    supervise(link.map((e, i) => ({ ...e, timestamp: new Date(start + i * 5 * 60_000).toISOString(), rx_power_dbm: rx(i) }))).nodes[0].degradation;
+  const falling = withRx((i) => -42 - i * 0.5);
+  assert.equal(falling.state, 'degradation');
+  assert.ok(falling.eta_h !== null && falling.eta_h > 0);
+  // Same fall, then 6 dB regained over the last samples
+  const regained = withRx((i) => (i < 20 ? -42 - i * 0.5 : -51.5 + (i - 19) * 1.5));
+  assert.equal(regained.trends.find((t) => t.metric === 'rx_power_dbm')!.eta_h, null);
+});
+
+test('A link without signal since the start of the history is set apart from recent failures', () => {
+  const alarm = (id: string, node: string, raised_at: string, cleared_at: string | null, description: string): AlarmEvent => ({
+    id, node_id: node, raised_at, cleared_at, active: cleared_at === null, code: 'RX_SIGNAL_LOSS', description,
+    severity: 'critical', service_affecting: true, source: 'test',
+  });
+  const start = '2026-01-01T00:00:00Z';
+  const history = [
+    alarm('A1', 'FH-OLD', start, null, 'Perte du signal reçu'),
+    alarm('A2', 'FH-NEW', '2026-01-03T10:00:00Z', null, 'Perte du signal reçu'),
+    // Cut at the start too, but it worked in between: a real failure
+    alarm('A3', 'FH-BACK', start, '2026-01-01T02:00:00Z', 'Perte du signal reçu'),
+    alarm('A4', 'FH-BACK', '2026-01-03T09:00:00Z', null, 'Perte du signal reçu'),
+  ];
+  const s = supervise(generateSampleEquipmentLogs(), history);
+  const node = (id: string) => s.nodes.find((n) => n.node_id === id)!;
+  assert.equal(node('FH-OLD').degradation.state, 'sans_signal');
+  assert.equal(node('FH-OLD').priority.level, 'P4');
+  assert.equal(s.counts.silent, 1);
+  for (const id of ['FH-NEW', 'FH-BACK']) {
+    assert.equal(node(id).degradation.state, 'en_panne', id);
+    assert.equal(node(id).priority.level, 'P1', id);
+  }
+  // A history shorter than a day cannot tell
+  const short = supervise(generateSampleEquipmentLogs(), history.slice(0, 1));
+  assert.equal(short.nodes.find((n) => n.node_id === 'FH-OLD')!.degradation.state, 'en_panne');
 });
 
 test('Supervisor reads causes from alarm text', () => {

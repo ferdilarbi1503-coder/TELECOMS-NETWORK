@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
 import { RefreshCw, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { formatHorizon } from '../../shared/horizon';
+import { HEALTH_META, PRIORITY_LABELS, TECH_LABELS, fr, signedFr } from '../utils/labels';
+import { AlarmsPanel } from './AlarmsPanel';
 import type {
   Agent3Result,
   AnomalyThresholds,
@@ -7,19 +10,13 @@ import type {
   HealthLevel,
 } from '../../shared/types';
 
-function statusMeta(level: HealthLevel): { label: string; glyph: string; textClass: string } {
-  if (level === 'critique') {
-    return { label: 'Critique', glyph: '■', textClass: 'text-red-700 font-semibold' };
-  }
-  if (level === 'risk') {
-    return { label: 'Risk', glyph: '▲', textClass: 'text-amber-700 font-semibold' };
-  }
-  return { label: 'Normal', glyph: '●', textClass: 'text-emerald-700 font-medium' };
-}
+const statusMeta = (level: HealthLevel) => HEALTH_META[level];
 
 export function Agent3AnomaliesView({
   agent3,
   horizonMinutes,
+  refreshKey,
+  onOpenForecast,
   aiBrief,
   aiError,
   aiLoading,
@@ -28,6 +25,8 @@ export function Agent3AnomaliesView({
 }: {
   agent3: Agent3Result;
   horizonMinutes: number;
+  refreshKey: string;
+  onOpenForecast: (node: string) => void;
   aiBrief: GeminiAgentBrief | null;
   aiError: string | null;
   aiLoading: boolean;
@@ -66,8 +65,8 @@ export function Agent3AnomaliesView({
             Anomalies &amp; alertes
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Compare les mesures et leurs prévisions au bilan de liaison théorique, avec des
-            seuils réglables et l’incertitude indiquée explicitement.
+            Compare chaque équipement à son propre niveau habituel (médiane des 24 dernières heures),
+            avec des seuils réglables.
           </p>
         </div>
 
@@ -100,7 +99,7 @@ export function Agent3AnomaliesView({
         <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-slate-900">
-              Règles et seuils configurables (Normal / Risk / Critique)
+              Seuils de décision (normal, à risque, critique)
             </h2>
             <span className="text-[11px] text-slate-500">
               Toute modification recalcule immédiatement les verdicts
@@ -108,7 +107,7 @@ export function Agent3AnomaliesView({
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-xs">
             <label className="space-y-1">
-              <span className="text-slate-600 block">Δ Rx Risk (dB)</span>
+              <span className="text-slate-600 block">Baisse Rx à risque (dB)</span>
               <input
                 type="number"
                 step={0.5}
@@ -118,7 +117,7 @@ export function Agent3AnomaliesView({
               />
             </label>
             <label className="space-y-1">
-              <span className="text-slate-600 block">Δ Rx Critique (dB)</span>
+              <span className="text-slate-600 block">Baisse Rx critique (dB)</span>
               <input
                 type="number"
                 step={0.5}
@@ -128,7 +127,7 @@ export function Agent3AnomaliesView({
               />
             </label>
             <label className="space-y-1">
-              <span className="text-slate-600 block">Δ SNR Risk (dB)</span>
+              <span className="text-slate-600 block">Baisse SNR à risque (dB)</span>
               <input
                 type="number"
                 step={0.5}
@@ -138,7 +137,7 @@ export function Agent3AnomaliesView({
               />
             </label>
             <label className="space-y-1">
-              <span className="text-slate-600 block">Charge Risk (0..1)</span>
+              <span className="text-slate-600 block">Charge à risque (0 à 1)</span>
               <input
                 type="number"
                 step={0.02}
@@ -150,7 +149,7 @@ export function Agent3AnomaliesView({
               />
             </label>
             <label className="space-y-1">
-              <span className="text-slate-600 block">Échantillons min.</span>
+              <span className="text-slate-600 block">Relevés minimum</span>
               <input
                 type="number"
                 step={1}
@@ -164,7 +163,7 @@ export function Agent3AnomaliesView({
               />
             </label>
             <label className="space-y-1">
-              <span className="text-slate-600 block">Latence Risk (ms)</span>
+              <span className="text-slate-600 block">Latence à risque (ms)</span>
               <input
                 type="number"
                 step={1}
@@ -174,7 +173,7 @@ export function Agent3AnomaliesView({
               />
             </label>
             <label className="space-y-1">
-              <span className="text-slate-600 block">Latence Critique (ms)</span>
+              <span className="text-slate-600 block">Latence critique (ms)</span>
               <input
                 type="number"
                 step={1}
@@ -186,7 +185,7 @@ export function Agent3AnomaliesView({
               />
             </label>
             <label className="space-y-1">
-              <span className="text-slate-600 block">Δ Tx Risk (dB)</span>
+              <span className="text-slate-600 block">Baisse Tx à risque (dB)</span>
               <input
                 type="number"
                 step={0.5}
@@ -196,7 +195,7 @@ export function Agent3AnomaliesView({
               />
             </label>
             <label className="space-y-1">
-              <span className="text-slate-600 block">Charge Critique (0..1)</span>
+              <span className="text-slate-600 block">Charge critique (0 à 1)</span>
               <input
                 type="number"
                 step={0.02}
@@ -223,25 +222,25 @@ export function Agent3AnomaliesView({
       {/* Classification Summary */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 bg-white border border-slate-200 rounded-lg p-4">
         <div>
-          <div className="text-xs text-slate-500">Équipements Normal</div>
+          <div className="text-xs text-slate-500">Équipements normaux</div>
           <div className="text-2xl font-mono font-semibold text-emerald-700 mt-0.5">
             {agent3.counts.normal}
           </div>
-          <div className="text-[11px] text-slate-500">Conformes aux modèles théoriques</div>
+          <div className="text-[11px] text-slate-500">Au niveau habituel</div>
         </div>
         <div>
-          <div className="text-xs text-slate-500">Équipements Risk</div>
+          <div className="text-xs text-slate-500">Équipements à risque</div>
           <div className="text-2xl font-mono font-semibold text-amber-700 mt-0.5">
             {agent3.counts.risk}
           </div>
-          <div className="text-[11px] text-slate-500">Dérive préventive détectée</div>
+          <div className="text-[11px] text-slate-500">Baisse à surveiller</div>
         </div>
         <div>
-          <div className="text-xs text-slate-500">Équipements Critique</div>
+          <div className="text-xs text-slate-500">Équipements critiques</div>
           <div className="text-2xl font-mono font-semibold text-red-700 mt-0.5">
             {agent3.counts.critique}
           </div>
-          <div className="text-[11px] text-slate-500">Intervention immédiate requise</div>
+          <div className="text-[11px] text-slate-500">Forte baisse ou coupure</div>
         </div>
         <div>
           <div className="text-xs text-slate-500">Anomalies actives</div>
@@ -249,7 +248,7 @@ export function Agent3AnomaliesView({
             {agent3.active_anomalies_count}
           </div>
           <div className="text-[11px] font-mono text-slate-500">
-            Indice d’écart moyen : {agent3.avg_severity_score}/100
+            Indice d’écart moyen : {fr(agent3.avg_severity_score)}/100
           </div>
         </div>
       </div>
@@ -306,9 +305,9 @@ export function Agent3AnomaliesView({
           [
             ['all', `Tous (${agent3.counts.total})`],
             ['critique', `Critique (${agent3.counts.critique})`],
-            ['risk', `Risk (${agent3.counts.risk})`],
+            ['risk', `À risque (${agent3.counts.risk})`],
             ['normal', `Normal (${agent3.counts.normal})`],
-            ['uncertain', `Incertain (${agent3.counts.uncertain})`],
+            ['uncertain', `Peu de mesures (${agent3.counts.uncertain})`],
           ] as const
         ).map(([key, label]) => (
           <button
@@ -336,7 +335,7 @@ export function Agent3AnomaliesView({
                   <th className="text-left px-4 py-2.5 font-medium">Équipement</th>
                   <th className="text-left px-2 py-2.5 font-medium">État</th>
                   <th className="text-right px-3 py-2.5 font-medium">Score écart</th>
-                  <th className="text-right px-4 py-2.5 font-medium">ETA panne</th>
+                  <th className="text-right px-4 py-2.5 font-medium">Seuil atteint dans</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -353,13 +352,13 @@ export function Agent3AnomaliesView({
                     >
                       <td className="px-4 py-2.5">
                         <div className="font-mono font-medium text-slate-900">{a.node_id}</div>
-                        <div className="text-[11px] text-slate-500">{a.tech_preset}</div>
+                        <div className="text-[11px] text-slate-500">{TECH_LABELS[a.tech_preset]}</div>
                       </td>
                       <td className={`px-2 py-2.5 ${meta.textClass} whitespace-nowrap`}>
                         {meta.glyph} {meta.label}
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono text-slate-900">
-                        {a.severity_score.toFixed(1)}
+                        {fr(a.severity_score)}
                       </td>
                       <td className="px-4 py-2.5 text-right font-mono text-slate-600">
                         {a.time_to_critical_min !== null ? `${a.time_to_critical_min} min` : '—'}
@@ -408,7 +407,7 @@ export function Agent3AnomaliesView({
                     }`}
                   >
                     <div className="font-semibold">
-                      Incertitude : {active.uncertainty_status}
+                      {active.uncertainty_status === 'insuffisant' ? 'Mesures insuffisantes pour conclure' : 'À savoir'}
                     </div>
                     {active.uncertainty_reasons.map((r, i) => (
                       <div key={i}>• {r}</div>
@@ -424,15 +423,15 @@ export function Agent3AnomaliesView({
                         <th className="text-left px-3 py-2 font-medium">Indicateur</th>
                         <th className="text-right px-2 py-2 font-medium">Mesuré</th>
                         <th className="text-right px-2 py-2 font-medium whitespace-nowrap">
-                          {active.deltas.some((d) => d.predicted_basis === 'modele') ? 'Prévision' : 'Tendance'} +{horizonMinutes} min
+                          {active.deltas.some((d) => d.predicted_basis === 'modele') ? 'Prévision' : 'Tendance'} +{formatHorizon(horizonMinutes)}
                         </th>
-                        <th className="text-right px-2 py-2 font-medium">Théorique</th>
+                        <th className="text-right px-2 py-2 font-medium">{active.deltas.some((d) => d.reference_basis === 'theorique') ? 'Théorique' : 'Habituel'}</th>
                         <th className="text-right px-2 py-2 font-medium">Écart</th>
                         <th className="text-left px-3 py-2 font-medium">Verdict</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {active.deltas.map((d) => {
+                      {active.deltas.filter((d) => d.measured !== null).map((d) => {
                         const meta = statusMeta(d.status);
                         const fmt = (v: number | null) =>
                           v === null
@@ -440,8 +439,8 @@ export function Agent3AnomaliesView({
                             : d.metric === 'ber'
                             ? v.toExponential(1)
                             : Math.abs(v) >= 100
-                              ? v.toFixed(0)
-                              : v.toFixed(2);
+                              ? fr(v, d.metric === 'throughput_mbps' ? 0 : 1)
+                              : fr(v, d.unit === 'dBm' || d.unit === 'dB' ? 1 : 2);
                         return (
                           <tr key={d.metric}>
                             <td className="px-3 py-2">
@@ -452,14 +451,18 @@ export function Agent3AnomaliesView({
                                 </span>
                               </div>
                               <div className="text-[10px] text-slate-500">
-                                Risk : {d.threshold_risk} · Critique : {d.threshold_critique}
-                                                              </div>
+                                À risque : {d.threshold_risk} · Critique : {d.threshold_critique}
+                              </div>
                             </td>
                             <td className="px-2 py-2 text-right font-mono">
-                              {d.measured === null ? <span className="font-sans text-slate-500 whitespace-nowrap">non mesuré</span> : fmt(d.measured)}
+                              {fmt(d.measured)}
                             </td>
                             <td className="px-2 py-2 text-right font-mono text-blue-700">
-                              {fmt(d.predicted)}
+                              {d.predicted === null ? (
+                                <span className="font-sans text-slate-500">{d.metric === 'tx_power_dbm' ? 'réglage, non prédit' : 'non prédit'}</span>
+                              ) : (
+                                fmt(d.predicted)
+                              )}
                               {d.predicted_basis && (
                                 <div className="font-sans text-[10px] text-slate-500 whitespace-nowrap">
                                   {d.predicted_basis === 'modele' ? 'modèle IA' : 'tendance'}
@@ -467,21 +470,20 @@ export function Agent3AnomaliesView({
                               )}
                             </td>
                             <td className="px-2 py-2 text-right font-mono text-slate-600">
-                              {fmt(d.theoretical)}
+                              {fmt(d.reference)}
                             </td>
                             <td className="px-2 py-2 text-right font-mono">
                               {d.delta === null ? (
                                 '—'
                               ) : (
                                 <>
-                                  {d.delta >= 0 ? '+' : ''}
-                                  {d.delta.toFixed(d.metric === 'throughput_mbps' ? 0 : 2)}{' '}
-                                  <span className="text-[10px] text-slate-500">{d.unit}</span>
+                                  {d.metric === 'ber' ? d.delta.toExponential(1) : signedFr(d.delta, d.metric === 'throughput_mbps' ? 0 : d.unit === 'dBm' || d.unit === 'dB' ? 1 : 2)}{' '}
+                                  <span className="text-[10px] text-slate-500">{d.unit === 'dBm' ? 'dB' : d.unit}</span>
                                 </>
                               )}
                             </td>
-                            <td className={`px-3 py-2 whitespace-nowrap ${d.measured === null ? 'text-slate-500' : meta.textClass}`}>
-                              {d.measured === null ? 'non évalué' : `${meta.glyph} ${meta.label}`}
+                            <td className={`px-3 py-2 whitespace-nowrap ${meta.textClass}`}>
+                              {`${meta.glyph} ${meta.label}`}
                             </td>
                           </tr>
                         );
@@ -490,10 +492,16 @@ export function Agent3AnomaliesView({
                   </table>
                 </div>
 
+                <div className="flex flex-wrap items-start justify-between gap-2 text-[11px] text-slate-600">
+                  <button type="button" onClick={() => onOpenForecast(active.node_id)} className="ml-auto text-blue-700 hover:underline cursor-pointer whitespace-nowrap">
+                    Voir les valeurs prédites et mesurées
+                  </button>
+                </div>
+
                 {/* Preventive Actions */}
                 <div className="space-y-2.5 pt-2">
                   <div className="text-xs font-semibold text-slate-900">
-                    Actions préventives recommandées avant panne
+                    Actions recommandées
                   </div>
                   <div className="divide-y divide-slate-100 border border-slate-200 rounded-md">
                     {active.preventive_actions.map((act, idx) => (
@@ -501,14 +509,11 @@ export function Agent3AnomaliesView({
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="font-medium text-slate-900">{act.action}</span>
                           <span className="text-[11px] font-mono text-slate-500">
-                            Priorité : {act.priority}
+                            Priorité {PRIORITY_LABELS[act.priority]}
                             {act.eta_before_failure_min !== null
-                              ? ` · ETA ${act.eta_before_failure_min} min`
+                              ? ` · seuil dans ${act.eta_before_failure_min} min`
                               : ''}
                           </span>
-                        </div>
-                        <div className="font-mono text-[11px] text-blue-800 bg-slate-50 px-2 py-1 rounded border border-slate-200 overflow-x-auto">
-                          {act.command}
                         </div>
                         <div className="text-[11px] text-slate-500">
                           Impact attendu : {act.expected_impact}
@@ -522,6 +527,8 @@ export function Agent3AnomaliesView({
           )}
         </div>
       </div>
+
+      <AlarmsPanel refreshKey={refreshKey} />
     </div>
   );
 }

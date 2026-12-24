@@ -279,7 +279,7 @@ export function buildMaintenanceWorkbook(s: ReportState): Buffer {
       `${d.alarms.active_by_severity[sev]} / ${d.alarms.by_severity[sev]}`,
     ]),
     [],
-    ['État des liaisons mesurées (agent 3)', HEALTH_LABELS[d.health.global_status]],
+    ['État des liaisons mesurées', HEALTH_LABELS[d.health.global_status]],
     ['  Critiques', d.health.critique],
     ['  À risque', d.health.risk],
     ['  Normales', d.health.normal],
@@ -345,7 +345,7 @@ export function buildMaintenanceWorkbook(s: ReportState): Buffer {
       'Modèle',
       'Technologie / fonction',
       'Confiance détection',
-      'État mesures (agent 3)',
+      'État des mesures',
       'Score d’écart (0-100)',
       `Risque de panne ${p.horizon_h} h (%)`,
       'Niveau de risque',
@@ -379,7 +379,7 @@ export function buildMaintenanceWorkbook(s: ReportState): Buffer {
   XLSX.utils.book_append_sheet(wb, sheet(equipmentRows, [40, 14, 16, 24, 12, 18, 12, 14, 16, 48, 10, 10, 22]), 'Équipements');
 
   // 3. Preventive actions
-  const actions: Cell[][] = [['Origine', 'Équipement', 'Priorité', 'Action', 'Commande indicative', 'Échéance']];
+  const actions: Cell[][] = [['Origine', 'Équipement', 'Priorité', 'Action', 'Échéance']];
   for (const n of p.nodes) {
     if (n.level !== 'élevé' || n.alarm_count === 0 || n.probability === null) continue;
     const f = n.factors[0];
@@ -388,23 +388,21 @@ export function buildMaintenanceWorkbook(s: ReportState): Buffer {
       n.node_id,
       n.probability >= 0.5 ? 'Haute' : 'Moyenne',
       `Inspection préventive : risque de panne de ${pct(n.probability)} % dans les ${p.horizon_h} h${f ? ` (${f.label.toLowerCase()} : ${f.feature === 'hours_since_major' ? `${f.value.toFixed(1)} h` : f.value})` : ''}. Consulter les alarmes actives de l’équipement.`,
-      '',
       `sous ${p.horizon_h} h`,
     ]);
   }
   const priorityRank: Record<Priority, number> = { critical: 0, high: 1, medium: 2, low: 3 };
   for (const a of [...s.agent3.top_actions].sort((x, y) => priorityRank[x.priority] - priorityRank[y.priority])) {
     actions.push([
-      'Écart aux mesures (agent 3)',
+      'Écart aux mesures',
       a.node_id,
       PRIORITY_LABELS[a.priority],
       a.action,
-      a.command,
       a.eta_before_failure_min !== null ? `seuil dans ${a.eta_before_failure_min} min` : '',
     ]);
   }
-  if (actions.length === 1) actions.push(['', '', '', 'Aucune action préventive : ni risque de panne élevé, ni écart aux mesures.', '', '']);
-  XLSX.utils.book_append_sheet(wb, sheet(actions, [28, 40, 10, 90, 50, 18]), 'Actions préventives');
+  if (actions.length === 1) actions.push(['', '', '', 'Aucune action préventive : ni risque de panne élevé, ni écart aux mesures.', '']);
+  XLSX.utils.book_append_sheet(wb, sheet(actions, [28, 40, 10, 90, 18]), 'Actions préventives');
 
   // 4. Alarms, most recent first
   const alarmRows: Cell[][] = [['Apparition', 'Levée', 'Équipement', 'Sévérité', 'Impact service', 'Code', 'Description', 'État', 'Source']];

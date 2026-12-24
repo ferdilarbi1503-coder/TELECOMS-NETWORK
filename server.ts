@@ -63,10 +63,13 @@ import {
 } from './server/agents/anomalyDetectionAgent.js';
 import { generateGeminiBrief, isGeminiConfigured } from './server/agents/geminiAgent.js';
 import { runFailurePrediction } from './server/agents/failurePredictionAgent.js';
+import { failureHorizonH } from './shared/horizon.js';
+import { buildRxForecast } from './server/agents/rxForecastReport.js';
 import { runSupervisor } from './server/agents/supervisorAgent.js';
 import { runEnergySaving } from './server/agents/energySaving.js';
 import { runSecurityAnalysis } from './server/agents/securityAgent.js';
 import { parseSecurityLog, sampleSecurityLog, securityEventsFromAlarms } from './server/agents/securityLog.js';
+import { buildMeasurements } from './server/reports/measurements.js';
 import { buildDashboard, buildMaintenanceWorkbook, type ReportState } from './server/reports/maintenanceReport.js';
 import { buildOverview } from './server/reports/overview.js';
 import {
@@ -111,7 +114,7 @@ function loadEuropeanFhEntries(): {
   return {
     entries: parsed.entries,
     warnings: [
-      'Source réelle européenne : OpenRainER-CML (Lepida S.c.p.A., Émilie-Romagne, Italie, DOI 10.5281/zenodo.10593848, fenêtre tempête 2022-08-19 01:18→07:13 UTC). Seuls Tx, Rx, fréquence et distance sont mesurés ; débit, SNR, BER et latence sont absents de la source.',
+      'Source réelle européenne : OpenRainER-CML (Lepida S.c.p.A., Émilie-Romagne, Italie, DOI 10.5281/zenodo.10593848, du 2022-08-18 07:38 au 2022-08-19 07:13 UTC, dont la tempête du 19). Seuls Tx, Rx, fréquence et distance sont mesurés ; débit, SNR, BER et latence sont absents de la source.',
       ...parsed.warnings,
     ],
     skippedRows: parsed.skippedRows,
@@ -650,7 +653,7 @@ async function startServer() {
       detectedFormat: parsed.format,
       skippedRows: parsed.skippedRows,
       warnings: [...parsed.warnings, ...uploadScope],
-      horizonMinutes: finiteOr(body?.horizonMinutes, 60),
+      horizonMinutes: finiteOr(body?.horizonMinutes, agent1State.horizon_minutes),
       epochs: finiteOr(body?.epochs, 28),
     });
     agent2State = runTheoreticalSimAgent(agent2State.active_params, agent1State);
@@ -714,7 +717,7 @@ async function startServer() {
         detectedFormat: 'excel',
         skippedRows: result.skippedRows,
         warnings: result.report.warnings,
-        horizonMinutes: finiteOr(body?.horizonMinutes, 60),
+        horizonMinutes: finiteOr(body?.horizonMinutes, agent1State.horizon_minutes),
         epochs: finiteOr(body?.epochs, 28),
       });
       agent2State = runTheoreticalSimAgent(agent2State.active_params, agent1State);
@@ -750,6 +753,16 @@ async function startServer() {
       equipment: detectEquipment(currentObservations, currentAlarms),
     };
     res.json(payload);
+  });
+
+  // Last 24 h measured on one equipment, with its usual level and the alert limits
+  app.get('/api/measurements', (req, res) => {
+    const id = typeof req.query.node_id === 'string' ? req.query.node_id.trim() : '';
+    if (!id) {
+      res.status(400).json({ error: 'Paramètre « node_id » manquant.' });
+      return;
+    }
+    res.json(buildMeasurements(id, rawLogEntries, agent1State, activeThresholds));
   });
 
   // SNMP targets and credentials come only from the configuration file, never from the request
@@ -861,15 +874,27 @@ async function startServer() {
     return result;
   }
 
-  // Radio fades build up and clear within hours: a few hours ahead is the useful horizon
-  const DEFAULT_HORIZON_H = 6;
+  // Without an explicit horizon, everything follows the one chosen in the application
   const horizonOf = (raw: unknown): number => {
     const n = Number(raw);
-    return Number.isFinite(n) ? Math.min(72, Math.max(1, Math.round(n))) : DEFAULT_HORIZON_H;
+    return Number.isFinite(n) ? Math.min(72, Math.max(1, Math.round(n))) : failureHorizonH(agent1State.horizon_minutes);
   };
 
   app.get('/api/prediction', (req, res) => {
     res.json(predictionFor(horizonOf(req.query.horizon_h)));
+  });
+
+  // Received-level forecasts, with the past forecasts next to what was then measured
+  app.get('/api/forecast', (req, res) => {
+    const asked = Number(req.query.horizon_min);
+    const horizon = req.query.horizon_min !== undefined && Number.isFinite(asked) ? asked : agent1State.horizon_minutes;
+    const node = typeof req.query.node === 'string' ? req.query.node : undefined;
+    res.json(
+      buildRxForecast(agent1State.source_name, rawLogEntries, horizon, node, {
+        risk_db: activeThresholds.rx_delta_risk_db,
+        critique_db: activeThresholds.rx_delta_critique_db,
+      })
+    );
   });
 
   const supervisionFor = (horizon: number): SupervisionResponse => {

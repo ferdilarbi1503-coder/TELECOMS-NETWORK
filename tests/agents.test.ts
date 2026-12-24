@@ -17,6 +17,7 @@ import {
   DEFAULT_ANOMALY_THRESHOLDS,
   runAnomalyDetectionAgent,
 } from '../server/agents/anomalyDetectionAgent.js';
+import { buildRxForecast } from '../server/agents/rxForecastReport.js';
 import { DEFAULT_SAMPLE_PROFILES, generateSampleEquipmentLogs } from '../server/agents/sampleLogs.js';
 import {
   buildStreamEntriesFromLogs,
@@ -184,7 +185,7 @@ test('Agent 3 supports configurable thresholds, aligned delta references, standa
   // Throughput delta & delta_pct must reference the same theoretical value
   const firstThr = a3Default.assessments[0].deltas.find((d) => d.metric === 'throughput_mbps');
   assert.ok(firstThr && firstThr.delta_pct !== null);
-  const expectedPct = ((firstThr.measured - firstThr.theoretical) / Math.max(firstThr.theoretical, 1)) * 100;
+  const expectedPct = ((firstThr.measured! - firstThr.reference!) / Math.max(firstThr.reference!, 1)) * 100;
   assert.ok(Math.abs(firstThr.delta_pct - expectedPct) < 0.25);
 
   // Custom stricter latency threshold changes classification
@@ -209,7 +210,7 @@ test('Agent 3 supports configurable thresholds, aligned delta references, standa
   assert.equal(spA3.counts.uncertain, 1);
   assert.equal(spA3.assessments[0].uncertainty_status, 'insuffisant');
   assert.ok(
-    spA3.assessments[0].preventive_actions.some((act) => act.command.includes('fec-crc'))
+    spA3.assessments[0].preventive_actions.some((act) => act.action.includes('FEC/CRC'))
   );
 });
 
@@ -218,7 +219,7 @@ test('Real European OpenRainER-CML FH CSV parses cleanly and flags absent KPIs h
   const csv = fs.readFileSync('data/openrainer_lepida_fh_real.csv', 'utf8');
   const parsed = parseEquipmentLogContent(csv, 'openrainer_lepida_fh_real.csv');
   assert.equal(parsed.format, 'csv');
-  assert.equal(parsed.entries.length, 864);
+  assert.equal(parsed.entries.length, 3408);
   assert.equal(parsed.skippedRows, 0);
 
   const a1 = runLogTrainingAgent({
@@ -246,7 +247,18 @@ test('Real European OpenRainER-CML FH CSV parses cleanly and flags absent KPIs h
 
   const a2 =runTheoreticalSimAgent(TECH_PRESETS.microwave_18ghz, a1);
   const a3 = runAnomalyDetectionAgent(a1, a2, DEFAULT_ANOMALY_THRESHOLDS);
-  assert.equal(a3.counts.uncertain, 12);
+  assert.equal(a3.counts.uncertain, 0, '24 h of levels give every link its usual level');
+  // Compared with their own usual level, not with a 24 dBm preset: only real drops are flagged
+  const flagged = (s: string) => a3.assessments.filter((a) => a.status === s).map((a) => a.node_id).sort();
+  assert.deepEqual(flagged('critique'), ['FH-LEPIDA-275', 'FH-LEPIDA-70']);
+  assert.deepEqual(flagged('risk'), ['FH-LEPIDA-433']);
+  // The forecast page gives every link the same state
+  const forecast = buildRxForecast('x', parsed.entries, 60);
+  assert.equal(forecast.links.length, 12);
+  for (const l of forecast.links) {
+    const now = l.state_now === 'normal' ? 'normal' : l.state_now === 'mineure' ? 'risk' : 'critique';
+    assert.equal(a3.assessments.find((a) => a.node_id === l.node_id)!.status, now, l.node_id);
+  }
   // Real outage link FH-LEPIDA-70 (-100 dBm Rx) must be flagged critique
   const link70 = a3.assessments.find((a) => a.node_id === 'FH-LEPIDA-70');
   assert.ok(link70);

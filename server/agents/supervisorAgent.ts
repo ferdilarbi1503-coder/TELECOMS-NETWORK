@@ -1,3 +1,4 @@
+import { formatHorizon } from '../../shared/horizon.js';
 import type {
   Agent1Result,
   Agent3Result,
@@ -20,7 +21,7 @@ import type {
   TechPresetId,
 } from '../../shared/types.js';
 import { TECH_LABELS, systemOf } from './equipmentDetection.js';
-import { TECH_PRESETS } from './theoreticalSimAgent.js';
+import { TECH_PRESETS, rxFloorDbm } from './theoreticalSimAgent.js';
 
 /**
  * Radio supervisor: for each equipment, detects a degradation before the failure,
@@ -53,10 +54,19 @@ const DROP_DB = 3;
 const STABLE_RX_DB = 1.5;
 /** Degradation worth an intervention when the critical level is reached within 24 h. */
 const DEGRADATION_HORIZON_H = 24;
+/** A link already cut when the alarm history starts, still cut at least a day later, is not a recent failure. */
+const SILENT_START_MS = 10 * 60_000;
+const SILENT_MIN_SPAN_MS = 24 * 3600_000;
 /** Same band when the carrier frequencies differ by less than 5 %. */
 const SAME_BAND_TOLERANCE = 0.05;
 
 const key = (id: string) => id.trim().toUpperCase();
+
+/** Decimal comma for the sentences shown to the team. */
+const frNum = (v: number, digits = 1) => v.toFixed(digits).replace('.', ',').replace('-', '−');
+
+/** « 19/08/2022 07:13 UTC ». */
+const frDate = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)} ${iso.slice(11, 16)} UTC`;
 
 function isMeasured(e: EquipmentLogEntry, field: string): boolean {
   return !(e.missing_fields ?? []).includes(field);
@@ -135,7 +145,7 @@ type CauseId =
 
 const ALARM_CAUSES: { id: CauseId; pattern: RegExp }[] = [
   { id: 'brouillage', pattern: /interf|brouill|jamm|co-?channel|co-?canal|\bc\/i\b/i },
-  { id: 'coupure', pattern: /\blos\b|\blof\b|link\s*down|lien\s*coup|loss\s*of\s*signal|perte\s*(de\s*)?signal|cell\s*(out|down|unavail)|cellule\s*indispo|rsl\s*≤/i },
+  { id: 'coupure', pattern: /\blos\b|\blof\b|link\s*down|lien\s*coup|loss\s*of\s*signal|perte\s*(de\s*|du\s*)?signal|signal[\s_]*loss|cell\s*(out|down|unavail)|cellule\s*indispo|rsl\s*≤/i },
   { id: 'congestion', pattern: /congest|overload|surcharge|\bprb\b|high\s*load|forte\s*charge|utili[sz]ation\s*(high|élevée)/i },
   { id: 'thermique', pattern: /temp|thermal|therm|surchauffe|\bfan\b|ventil|clim/i },
   { id: 'energie', pattern: /power\s*(supply|fail)|mains|secteur|alim|battery|batterie|rectifier|redresseur|\bac\s*fail|\bdc\s*(fail|low)/i },
@@ -314,6 +324,21 @@ export function runSupervisor(input: SupervisorInput): SupervisionResponse {
     alarmsByNode.set(k, list);
   }
 
+  let alarmsStart = Infinity;
+  let alarmsEnd = -Infinity;
+  for (const a of input.alarms) {
+    const t = Date.parse(a.raised_at);
+    if (t < alarmsStart) alarmsStart = t;
+    if (t > alarmsEnd) alarmsEnd = t;
+  }
+  /** No measurement, and nothing but a loss of signal raised at the start of the history and never cleared. */
+  const silentSinceStart = (alarms: AlarmEvent[], measured: boolean): boolean =>
+    !measured &&
+    alarms.length > 0 &&
+    alarmsEnd - alarmsStart >= SILENT_MIN_SPAN_MS &&
+    alarms.every((a) => a.active && Date.parse(a.raised_at) - alarmsStart <= SILENT_START_MS) &&
+    alarms.some((a) => a.service_affecting && alarmCause(a) === 'coupure');
+
   const equipmentByNode = new Map(input.equipment.map((e) => [key(e.node_id), e]));
   const forecastByNode = new Map(input.agent1.nodes.map((n) => [key(n.node_id), n]));
   const assessmentByNode = new Map(input.agent3.assessments.map((a) => [key(a.node_id), a]));
@@ -355,9 +380,8 @@ export function runSupervisor(input: SupervisorInput): SupervisionResponse {
     const assessment = assessmentByNode.get(k);
     // The expected level is trusted only when the link parameters are known (no default value)
     const theo = (metric: string): number | null => {
-      if (assessment?.uncertainty_status !== 'suffisant') return null;
-      const d = assessment.deltas.find((x) => x.metric === metric);
-      return d && !d.insufficient_data ? d.delta : null;
+      const d = assessment?.deltas.find((x) => x.metric === metric);
+      return d && d.reference_basis === 'theorique' ? d.delta : null;
     };
     const combine = (field: 'rx_power_dbm' | 'snr_db' | 'tx_power_dbm') => {
       const own = shift(rows, field);
@@ -483,7 +507,7 @@ export function runSupervisor(input: SupervisorInput): SupervisionResponse {
       const recent = rows.filter((r) => Date.parse(r.timestamp) >= lastMs - TREND_WINDOW_MS);
       const window = recent.length >= MIN_TREND_SAMPLES ? recent : rows.slice(-MIN_TREND_SAMPLES);
       const metrics: { field: 'rx_power_dbm' | 'snr_db'; label: string; critical: number; unit: string }[] = [];
-      if (tech) metrics.push({ field: 'rx_power_dbm', label: 'Niveau reçu', critical: TECH_PRESETS[tech].rx_sensitivity_dbm, unit: 'dBm' });
+      if (tech) metrics.push({ field: 'rx_power_dbm', label: 'Niveau reçu', critical: rxFloorDbm(tech, last.modulation), unit: 'dBm' });
       metrics.push({ field: 'snr_db', label: 'SNR', critical: thresholds.snr_abs_critique_db, unit: 'dB' });
       for (const m of metrics) {
         const pts = window.filter((r) => isMeasured(r, m.field)).map((r) => ({ t: Date.parse(r.timestamp), v: r[m.field] }));
@@ -491,9 +515,12 @@ export function runSupervisor(input: SupervisorInput): SupervisionResponse {
         const current = pts[pts.length - 1].v;
         const fit = linearFit(pts);
         // A trend counts only when it exceeds the measurement noise over the window
-        const significant = fit.slopePerH < 0 && Math.abs(fit.slopePerH) * fit.spanH > 2 * fit.residualStd;
+        // and the level is still going down: once back up from its lowest value, no time left is announced
+        const lowest = Math.min(...pts.map((p) => p.v));
+        const recovering = current - lowest >= DROP_DB;
+        const significant = !recovering && fit.slopePerH < 0 && Math.abs(fit.slopePerH) * fit.spanH > 2 * fit.residualStd;
         const below = current < m.critical;
-        if (below && !failedBy) failedBy = `${m.label} ${current} ${m.unit} sous le seuil critique (${m.critical} ${m.unit})`;
+        if (below && !failedBy) failedBy = `${m.label} ${current} ${m.unit} sous le seuil critique (${m.critical} ${m.unit}), mesuré le ${frDate(last.timestamp)}`;
         const eta = !below && significant ? (current - m.critical) / -fit.slopePerH : null;
         trends.push({
           metric: m.field,
@@ -502,30 +529,44 @@ export function runSupervisor(input: SupervisorInput): SupervisionResponse {
           slope_per_h: Number(fit.slopePerH.toFixed(2)),
           critical_level: m.critical,
           eta_h: eta !== null ? Number(eta.toFixed(1)) : null,
+          recovering_from: recovering ? lowest : null,
           unit: m.unit,
         });
       }
     }
     const serviceDown = activeAlarms.filter((a) => a.service_affecting);
     if (!failedBy && serviceDown.length > 0) {
-      failedBy = `${serviceDown.length} alarme(s) active(s) à impact service (${serviceDown[0].description || serviceDown[0].code})`;
+      failedBy = `${serviceDown.length} alarme(s) active(s) à impact service (${serviceDown[0].description || serviceDown[0].code}), depuis le ${frDate(serviceDown[0].raised_at)}`;
     }
     const etas = trends.map((t) => t.eta_h).filter((e): e is number => e !== null);
     if (assessment?.time_to_critical_min != null) etas.push(assessment.time_to_critical_min / 60);
     const eta = etas.length > 0 ? Math.min(...etas) : null;
+    const silent = silentSinceStart(alarms, rows.length > 0);
     let degradation: SupervisionDegradation;
-    if (failedBy) {
+    if (silent) {
+      degradation = {
+        state: 'sans_signal',
+        summary: `Sans signal depuis le début des données (${frDate(alarms[0].raised_at)}) : liaison probablement hors service ou jamais mise en service, pas une panne récente.`,
+        eta_h: null,
+        trends,
+      };
+    } else if (failedBy) {
       degradation = { state: 'en_panne', summary: `Seuil franchi : ${failedBy}.`, eta_h: 0, trends };
     } else if (eta !== null && eta <= DEGRADATION_HORIZON_H) {
       const t = trends.find((x) => x.eta_h !== null && x.eta_h === Number(eta.toFixed(1)));
       degradation = {
         state: 'degradation',
         summary: t
-          ? `${t.label} en baisse de ${Math.abs(t.slope_per_h)} ${t.unit}/h : seuil critique (${t.critical_level} ${t.unit}) atteint dans ≈ ${eta.toFixed(1)} h si la tendance continue.`
-          : `Dérive vers un seuil critique dans ≈ ${eta.toFixed(1)} h (comparaison mesure / bilan théorique).`,
+          ? `${t.label} en baisse de ${frNum(Math.abs(t.slope_per_h))} dB/h : seuil critique (${frNum(t.critical_level, 0)} ${t.unit}) atteint dans ≈ ${frNum(eta)} h si la tendance continue.`
+          : `Dérive vers un seuil critique dans ≈ ${eta.toFixed(1)} h (tendance du SNR ou de la charge).`,
         eta_h: Number(eta.toFixed(1)),
         trends,
       };
+    } else if (assessment && assessment.status !== 'normal' && assessment.uncertainty_status !== 'insuffisant' && assessment.anomalies.some((a) => a.metric === 'rx_power_dbm')) {
+      const drop = assessment.anomalies.find((a) => a.metric === 'rx_power_dbm')!;
+      const back = trends.find((t) => t.metric === 'rx_power_dbm')?.recovering_from ?? null;
+      const recovery = back !== null ? ` Il remonte : le plus bas des 2 dernières heures était ${frNum(back)} dBm.` : '';
+      degradation = { state: 'degradation', summary: `${drop.summary}.${recovery}`, eta_h: null, trends };
     } else if (modelTrained && pred && pred.alarm_count > 0 && pred.level === 'élevé') {
       degradation = {
         state: 'degradation',
@@ -551,15 +592,15 @@ export function runSupervisor(input: SupervisorInput): SupervisionResponse {
         predThr && predThr.length > 0 ? predThr[predThr.length - 1] / Math.max(lr.capacity_mbps, 1) : null;
       const worst = Math.max(load, fLoad ?? 0);
       const unit = system === 'acces_radio' ? 'Cellule' : 'Liaison';
-      const horizon = input.agent1.horizon_minutes;
+      const horizon = formatHorizon(input.agent1.horizon_minutes);
       congestion = {
         state: load >= thresholds.util_critique ? 'congestionne' : worst >= thresholds.util_risk ? 'risque' : 'normal',
         summary:
           load >= thresholds.util_critique
             ? `${unit} congestionnée : charge ${(load * 100).toFixed(0)} % (seuil ${(thresholds.util_critique * 100).toFixed(0)} %).`
             : worst >= thresholds.util_risk
-              ? `Charge ${(load * 100).toFixed(0)} %${fLoad !== null ? `, prévue à ${(fLoad * 100).toFixed(0)} % dans ${horizon} min` : ''} : risque de congestion (seuil ${(thresholds.util_risk * 100).toFixed(0)} %).`
-              : `Charge ${(load * 100).toFixed(0)} %${fLoad !== null ? ` (prévue ${(fLoad * 100).toFixed(0)} % dans ${horizon} min)` : ''}.`,
+              ? `Charge ${(load * 100).toFixed(0)} %${fLoad !== null ? `, prévue à ${(fLoad * 100).toFixed(0)} % dans ${horizon}` : ''} : risque de congestion (seuil ${(thresholds.util_risk * 100).toFixed(0)} %).`
+              : `Charge ${(load * 100).toFixed(0)} %${fLoad !== null ? ` (prévue ${(fLoad * 100).toFixed(0)} % dans ${horizon})` : ''}.`,
         load_pct: Number((load * 100).toFixed(1)),
         forecast_load_pct: fLoad !== null ? Number((fLoad * 100).toFixed(1)) : null,
       };
@@ -682,6 +723,8 @@ export function runSupervisor(input: SupervisorInput): SupervisionResponse {
         `${list.length} alarme(s) « ${example.description || example.code} »${active > 0 ? `, dont ${active} active(s)` : ''}.`
       );
     }
+    // Without signal from the start, the alarm alone does not prove a failure to repair
+    if (silent) causes.clear();
     const causeList = [...causes.values()].sort(
       (a, b) => CONFIDENCE_ORDER[a.confidence] - CONFIDENCE_ORDER[b.confidence]
     );
@@ -700,6 +743,15 @@ export function runSupervisor(input: SupervisorInput): SupervisionResponse {
         }
       }
     }
+    if (silent) {
+      actions.push({
+        id: `${k}:sans_signal:0`,
+        cause_id: 'sans_signal',
+        action: 'Vérifier dans l’inventaire si la liaison est encore en service ; si oui, la traiter comme une coupure, sinon la retirer de la supervision.',
+        team: 'NOC (supervision)',
+        urgency: 'planifiée',
+      });
+    }
     // Stable: within a cause, the actions keep their order (first check, then longer-term fix)
     actions.sort((a, b) => (causeRank.get(a.cause_id) ?? 0) - (causeRank.get(b.cause_id) ?? 0));
 
@@ -717,13 +769,16 @@ export function runSupervisor(input: SupervisorInput): SupervisionResponse {
     }
     const prob = modelTrained && pred && pred.alarm_count > 0 ? pred.probability : null;
     if (prob !== null) add(`Risque de panne ${Math.round(prob * 100)} % (modèle)`, Math.round(prob * 25));
-    if (serviceDown.length > 0 && degradation.state !== 'en_panne') add('Alarme active à impact service', 15);
+    if (serviceDown.length > 0 && degradation.state !== 'en_panne' && !silent) add('Alarme active à impact service', 15);
     if (congestion.state === 'congestionne') add('Congestion', 25);
     else if (congestion.state === 'risque') add('Risque de congestion', 7);
     if (interference.state === 'inter_sites') add('Brouillage entre sites voisins', 12);
     else if (interference.state === 'suspecte') add('Brouillage suspecté', 8);
-    if (assessment?.status === 'critique' && assessment.uncertainty_status !== 'insuffisant') add('Écart critique au bilan théorique', 10);
-    else if (assessment?.status === 'risk' && assessment.uncertainty_status !== 'insuffisant') add('Écart au bilan théorique', 5);
+    if (assessment && assessment.uncertainty_status !== 'insuffisant') {
+      const down = degradation.state === 'en_panne';
+      if (assessment.status === 'critique') add('Écart critique aux valeurs de référence', down ? 10 : 40);
+      else if (assessment.status === 'risk') add('Écart aux valeurs de référence', down ? 5 : 15);
+    }
     if (activeAlarms.length > 0) add(`${activeAlarms.length} alarme(s) active(s)`, Math.min(5, activeAlarms.length));
     const score = Math.min(100, factors.reduce((s, f) => s + f.points, 0));
     const level: SupervisedNode['priority']['level'] = score >= 60 ? 'P1' : score >= 35 ? 'P2' : score >= 15 ? 'P3' : 'P4';
@@ -762,6 +817,10 @@ export function runSupervisor(input: SupervisorInput): SupervisionResponse {
   } else {
     notes.push(`Sites voisins : à moins de ${radiusKm} km, d’après les coordonnées de la source (milieu de la liaison pour un faisceau hertzien).`);
   }
+  const loadMissing = nodes.filter((n) => n.data_basis.includes('mesures') && n.congestion.state === 'non_mesure').length;
+  if (loadMissing > 0) {
+    notes.push(`${loadMissing} équipement(s) mesuré(s) sans débit : leur congestion n’est pas évaluable.`);
+  }
   if (snrMissing > 0) {
     notes.push(`${snrMissing} équipement(s) sans SNR mesuré : le brouillage n’y est pas évaluable (il se distingue d’un affaiblissement par un SNR qui baisse à niveau reçu stable).`);
   }
@@ -782,6 +841,7 @@ export function runSupervisor(input: SupervisorInput): SupervisionResponse {
       p2: count((n) => n.priority.level === 'P2'),
       degrading: count((n) => n.degradation.state === 'degradation'),
       failed: count((n) => n.degradation.state === 'en_panne'),
+      silent: count((n) => n.degradation.state === 'sans_signal'),
       congested: count((n) => n.congestion.state === 'congestionne'),
       congestion_risk: count((n) => n.congestion.state === 'risque'),
       interference: count((n) => n.interference.state === 'suspecte' || n.interference.state === 'inter_sites'),

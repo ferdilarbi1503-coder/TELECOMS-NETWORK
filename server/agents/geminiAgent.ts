@@ -76,7 +76,7 @@ export async function generateGeminiBrief(
           eta_critique_min: a.time_to_critical_min,
           ecarts: a.deltas
             .filter((d) => d.status !== 'normal')
-            .map((d) => `${d.label}: mesuré ${d.measured}${d.unit} vs théo ${d.theoretical}${d.unit}`),
+            .map((d) => `${d.label}: mesuré ${d.measured}${d.unit} ${d.reference === null ? '' : `, ${d.reference_basis === 'theorique' ? 'théorique' : 'habituel'} ${d.reference}${d.unit}`}`),
         })),
     },
   };

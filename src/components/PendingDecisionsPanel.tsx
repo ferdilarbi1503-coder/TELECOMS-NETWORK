@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ClipboardCheck, Leaf, ShieldCheck } from 'lucide-react';
 import type { OverviewPendingItem, OverviewResponse } from '../../shared/types';
 
-type Target = 'security' | 'energy' | 'agent1';
+type Target = 'security' | 'energy' | 'sources';
 
 const SEVERITY_STYLE: Record<NonNullable<OverviewPendingItem['severity']>, string> = {
   critique: 'bg-red-700 text-white',
@@ -148,7 +148,7 @@ export function PendingDecisionsPanel({ refreshKey, onOpen }: { refreshKey: stri
             running={snmp.running}
             detail={`${snmp.targets} équipement(s), ${snmp.traps_received} trap(s)`}
           />
-          <button type="button" onClick={() => onOpen('agent1')} className="cursor-pointer hover:underline">
+          <button type="button" onClick={() => onOpen('sources')} className="cursor-pointer hover:underline">
             <LiveState
               label="Syslog"
               configured={syslog.configured}
@@ -159,6 +159,18 @@ export function PendingDecisionsPanel({ refreshKey, onOpen }: { refreshKey: stri
         </div>
       </div>
 
+      {totalPending === 0 ? (
+        <p className="bg-white border border-slate-200 rounded-lg px-4 py-3 text-xs text-slate-600 flex flex-wrap gap-x-6 gap-y-1">
+          <span>
+            <button type="button" onClick={() => onOpen('security')} className="text-blue-700 hover:underline cursor-pointer">Sécurité</button> :{' '}
+            {s.incidents === 0 ? 'aucun incident détecté' : 'toutes les réponses sont décidées'}
+          </span>
+          <span>
+            <button type="button" onClick={() => onOpen('energy')} className="text-blue-700 hover:underline cursor-pointer">Énergie</button> :{' '}
+            {data.energy.proposals === 0 ? 'aucune mise en veille à proposer' : 'toutes les propositions sont décidées'}
+          </span>
+        </p>
+      ) : (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
         <Card
           icon={<ShieldCheck className="w-4 h-4 text-blue-700" />}
@@ -198,6 +210,7 @@ export function PendingDecisionsPanel({ refreshKey, onOpen }: { refreshKey: stri
           onOpen={() => onOpen('energy')}
         />
       </div>
+      )}
     </section>
   );
 }

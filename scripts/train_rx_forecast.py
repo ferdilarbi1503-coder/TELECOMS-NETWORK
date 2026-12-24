@@ -6,9 +6,11 @@ licence CC BY 4.0, August 2022, 1-min RSL taken every 5 min, first sublink of ea
 Usage: python -I scripts/train_rx_forecast.py <CML_202208....nc.gz> server/agents/rxForecastWeights.ts
 Needs numpy and netCDF4.
 
-One ridge regression per horizon (5 to 180 min) predicts the change of the Rx level.
+One ridge regression per horizon (every 5 min to 3 h, then wider steps to 24 h) predicts the change of the Rx level.
 Days are kept apart: training 1-14 and 21-22 August, validation 15-18 August, test 23-31 August.
 19 August is the day shown by the application: it is left out of all three and scored apart.
+Each horizon also gets an 80 % range: the 10 % and 90 % quantiles of the training errors, for four
+states of the link (calm, slightly moving, moving, fading). Its real coverage is measured on the test days.
 A horizon is kept only if it beats persistence ("the level does not change") on RMSE, on both the
 validation and the test days.
 """
@@ -21,11 +23,13 @@ import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
 WINDOW = 72        # 6 h of 5-min samples: nominal level = median of the window
-HORIZONS = range(1, 37)
+# In 5-min steps; the application interpolates between them
+HORIZONS = [*range(1, 37), *range(42, 73, 6), *range(84, 145, 12), *range(180, 289, 36)]
 RIDGE = 10.0
 FADE_DB = -3.0     # "during a fade": level at least 3 dB below nominal
 FEATURES = ['dev', 'd5', 'd30', 'mean30', 'std30']
-REPORTED = (1, 3, 6, 12, 36)
+SPREAD_DB = (0.3, 1.0)  # limits on std30 between calm, slightly moving and moving
+REPORTED = (1, 12, 36, 72, 144, 288)
 
 
 def load(path):
@@ -75,23 +79,32 @@ def main(src, dst):
     ready = np.isfinite(a).all(-1)
     folds = {
         'train': (day < 14) | ((day >= 20) & (day < 22)),
-        # Starts leave room for the 6 h window; ends for the longest horizon
+        # Starts leave room for the 6 h window
         'val': (day >= 14.3) & (day < 17.85),
         'test': (day >= 22.45) & (day < 30.87),
         'storm': (day >= 18) & (day < 18.85),
     }
-    models, scores = [], []
+    # The predicted time must stay in the same days too, so that long horizons do not mix them
+    until = {
+        'train': np.where(day < 14, 14.25, 22.25),
+        'val': np.full_like(day, 18.0),
+        'test': np.full_like(day, 31.0),
+        'storm': np.full_like(day, 20.0),
+    }
+    state = np.where(a[..., 0] < FADE_DB, 3, np.digitize(a[..., 4], SPREAD_DB))
+    models = []
     for h in HORIZONS:
         y = np.full_like(x, np.nan)
         y[:, :-h] = x[:, h:] - x[:, :-h]
         good = ready & np.isfinite(y)
-        m = good & folds['train']
+        within = {f: folds[f] & (day + h * 300 / 86400 < until[f]) for f in folds}
+        m = good & within['train']
         mu, sd = a[m].mean(0), a[m].std(0)
         design = np.c_[np.ones(m.sum()), (a[m] - mu) / sd]
         w = np.linalg.solve(design.T @ design + np.diag([0.0] + [RIDGE] * len(FEATURES)), design.T @ y[m])
         res = {}
         for fold in ('val', 'test', 'storm'):
-            k = good & folds[fold]
+            k = good & within[fold]
             pred = w[0] + ((a[k] - mu) / sd) @ w[1:]
             fade = a[k][:, 0] < FADE_DB
             errs = {
@@ -109,6 +122,12 @@ def main(src, dst):
             }
         kept = all(res[f]['rmse']['model'] < res[f]['rmse']['persistence'] for f in ('val', 'test'))
         coef = w[1:] / sd
+        err = y - (w[0] + ((a - mu) / sd) @ w[1:])
+        bands = [np.quantile(err[m & (state == c)], [0.1, 0.9]) for c in range(4)]
+        lo, hi = (np.array([b[i] for b in bands])[state] for i in (0, 1))
+        inside = (err >= lo) & (err <= hi)
+        cover = {f: round(float(inside[good & within[f]].mean()) * 100) for f in ('val', 'test', 'storm')}
+        fade_test = good & within['test'] & (state == 3)
         if kept:
             models.append({
                 'minutes': h * 5,
@@ -118,9 +137,12 @@ def main(src, dst):
                 'rmse_persistence': res['test']['rmse']['persistence'],
                 'rmse_fade_test': res['test']['rmse_fade']['model'],
                 'rmse_fade_persistence': res['test']['rmse_fade']['persistence'],
+                'bands': [[round(float(v), 2) for v in b] for b in bands],
+                'coverage_test_pct': cover['test'],
+                'coverage_fade_test_pct': round(float(inside[fade_test].mean()) * 100),
             })
         if h in REPORTED:
-            print(h * 5, 'min', 'kept' if kept else 'DROPPED')
+            print(h * 5, 'min', 'kept' if kept else 'DROPPED', 'coverage %', cover)
             for fold, r in res.items():
                 print('  ', fold, json.dumps(r))
     links = int((ready & folds['train']).any(1).sum())
@@ -130,12 +152,15 @@ def main(src, dst):
         'source': 'OpenRainER-CML, Lepida S.c.p.A., août 2022, DOI 10.5281/zenodo.10593848, CC BY 4.0',
         'links': links,
         'frequency_ghz': [round(float(np.nanmin(used)), 1), round(float(np.nanmax(used)), 1)],
+        'fade_db': FADE_DB,
+        'spread_db': list(SPREAD_DB),
         'horizons': models,
     }
     body = json.dumps(out, ensure_ascii=False, indent=2)
     with open(dst, 'w', encoding='utf-8', newline='\n') as f:
         f.write('// Generated by scripts/train_rx_forecast.py: do not edit by hand.\n'
                 f'// Weights in order: {", ".join(FEATURES)}.\n'
+                '// Bands: 80 % range of the error (dB) for a calm, slightly moving, moving, fading link.\n'
                 f'export const RX_FORECAST = {body};\n')
 
 

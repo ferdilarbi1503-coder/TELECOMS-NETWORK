@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useState } from 'react';
 import { AlertTriangle, Info, TrendingUp } from 'lucide-react';
+import { failureHorizonH, formatHorizon } from '../../shared/horizon';
 import type { FailureClassMetrics, FailureFactor, FailurePredictionResponse, FailureRiskNode } from '../../shared/types';
-
-const HORIZONS = [1, 3, 6, 12, 24, 48] as const;
+import { dateTime, fr } from '../utils/labels';
 
 const LEVEL_STYLE: Record<NonNullable<FailureRiskNode['level']>, string> = {
   élevé: 'text-red-700 font-semibold',
@@ -11,7 +11,7 @@ const LEVEL_STYLE: Record<NonNullable<FailureRiskNode['level']>, string> = {
 };
 
 function formatTs(iso: string | null): string {
-  return iso ? `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC` : '—';
+  return iso ? `${dateTime(iso)} UTC` : '—';
 }
 
 const pct = (v: number | null) => (v === null ? '—' : `${(v * 100).toFixed(0)} %`);
@@ -33,8 +33,8 @@ function MetricsRow({ label, m, hint }: { label: string; m: FailureClassMetrics;
 }
 
 /** Failure risk per equipment, learned from the alarm history, with its evaluation. */
-export function FailurePredictionView({ refreshKey }: { refreshKey: string }) {
-  const [horizon, setHorizon] = useState<number>(6);
+export function FailurePredictionView({ refreshKey, horizonMinutes }: { refreshKey: string; horizonMinutes: number }) {
+  const horizon = failureHorizonH(horizonMinutes);
   const [result, setResult] = useState<FailurePredictionResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -58,6 +58,7 @@ export function FailurePredictionView({ refreshKey }: { refreshKey: string }) {
     return () => controller.abort();
   }, [horizon, refreshKey]);
 
+  const [showAll, setShowAll] = useState(false);
   const atRisk = result?.nodes.filter((n) => n.level === 'élevé').length ?? 0;
 
   return (
@@ -70,20 +71,12 @@ export function FailurePredictionView({ refreshKey }: { refreshKey: string }) {
           </h1>
           <p className="text-slate-600">{result?.failure_definition ?? 'Risque de panne par équipement, appris sur l’historique des alarmes.'}</p>
         </div>
-        <label className="flex items-center gap-2 text-slate-600">
-          Horizon
-          <select
-            value={horizon}
-            onChange={(e) => setHorizon(Number(e.target.value))}
-            className="border border-slate-300 rounded-md px-2 py-1 bg-white text-slate-900"
-          >
-            {HORIZONS.map((h) => (
-              <option key={h} value={h}>
-                {h} h
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="text-right text-slate-600">
+          Risque à <span className="font-mono font-semibold text-slate-900">{horizon} h</span>
+          {horizon * 60 !== horizonMinutes && (
+            <div className="text-[11px] text-slate-500">durée choisie : {formatHorizon(horizonMinutes)} ; les pannes se calculent par heure entière</div>
+          )}
+        </div>
       </div>
 
       {error && <div className="bg-red-50 border border-red-200 text-red-800 rounded-md px-4 py-2.5">{error}</div>}
@@ -95,6 +88,17 @@ export function FailurePredictionView({ refreshKey }: { refreshKey: string }) {
             <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-md px-4 py-2.5 flex gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               {result.message}
+            </div>
+          )}
+
+          {result.evaluation && result.evaluation.model.f1 !== null && result.evaluation.model.f1 < 0.3 && (
+            <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-md px-4 py-2.5 flex gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>
+                Modèle peu fiable à {result.horizon_h} h : sur la période de test, {pct(result.evaluation.model.precision)} de ses alertes étaient de
+                vraies pannes et {pct(result.evaluation.model.recall)} des pannes ont été annoncées. Utilisez ce classement comme une
+                indication, pas comme une alerte.
+              </span>
             </div>
           )}
 
@@ -129,7 +133,7 @@ export function FailurePredictionView({ refreshKey }: { refreshKey: string }) {
           </div>
 
           <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
-            <h2 className="text-sm font-semibold text-slate-900">Risque de panne par équipement (horizon {result.horizon_h} h)</h2>
+            <h2 className="text-sm font-semibold text-slate-900">Risque de panne par équipement (dans {result.horizon_h} h)</h2>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-[11px]">
                 <thead className="text-slate-500 border-b border-slate-200">
@@ -144,7 +148,7 @@ export function FailurePredictionView({ refreshKey }: { refreshKey: string }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {result.nodes.slice(0, 200).map((n) => (
+                  {result.nodes.slice(0, showAll ? 200 : 10).map((n) => (
                     <Fragment key={n.node_id}>
                       <tr
                         onClick={() => setExpanded(expanded === n.node_id ? null : n.node_id)}
@@ -152,7 +156,7 @@ export function FailurePredictionView({ refreshKey }: { refreshKey: string }) {
                         aria-expanded={expanded === n.node_id}
                       >
                         <td className="py-1.5 pr-3 font-mono text-slate-900">{n.node_id}</td>
-                        <td className="py-1.5 pr-3 text-right font-mono">{pct(n.probability)}</td>
+                        <td className="py-1.5 pr-3 text-right font-mono">{n.probability === null ? '—' : `${fr(n.probability * 100)} %`}</td>
                         <td className={`py-1.5 pr-3 ${n.level ? LEVEL_STYLE[n.level] : 'text-slate-400'}`}>
                           {n.level ?? 'non calculé'}
                         </td>
@@ -191,6 +195,11 @@ export function FailurePredictionView({ refreshKey }: { refreshKey: string }) {
                 </tbody>
               </table>
             </div>
+            {result.nodes.length > 10 && (
+              <button type="button" onClick={() => setShowAll((v) => !v)} className="text-blue-700 hover:underline cursor-pointer">
+                {showAll ? 'Afficher seulement les 10 premiers' : `Afficher les ${Math.min(200, result.nodes.length)} équipements`}
+              </button>
+            )}
             {result.threshold !== null && (
               <div className="text-slate-500">
                 Seuil « élevé » : probabilité ≥ {pct(result.threshold)} (choisi sur l’entraînement pour le meilleur F1) ·

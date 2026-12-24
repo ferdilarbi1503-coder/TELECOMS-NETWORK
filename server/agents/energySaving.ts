@@ -176,7 +176,7 @@ export function runEnergySaving(input: EnergyInput): EnergyResponse {
       });
       continue;
     }
-    if (sup.degradation.state === 'en_panne') {
+    if (sup.degradation.state === 'en_panne' || sup.degradation.state === 'sans_signal') {
       nodes.push({ ...base, reason: 'Équipement en panne : rétablir le service d’abord (voir Superviseur).' });
       continue;
     }
@@ -242,6 +242,7 @@ export function runEnergySaving(input: EnergyInput): EnergyResponse {
             c.capacity !== null &&
             c.maxLoad !== null &&
             c.sup.degradation.state !== 'en_panne' &&
+            c.sup.degradation.state !== 'sans_signal' &&
             c.sup.degradation.state !== 'degradation' &&
             c.sup.interference.state !== 'inter_sites' &&
             c.sup.interference.state !== 'suspecte'

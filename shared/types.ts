@@ -93,6 +93,8 @@ export interface TrainingEpochMetric {
   val_loss: number;
 }
 
+export type UsualMetric = 'rx_power_dbm' | 'tx_power_dbm' | 'snr_db' | 'throughput_mbps' | 'ber' | 'latency_ms';
+
 export interface NodeForecastSeries {
   node_id: string;
   tech_type: TechPresetId;
@@ -118,6 +120,8 @@ export interface NodeForecastSeries {
   predicted_snr_db: number[];
   predicted_latency_ms: number[];
   latest_entry: EquipmentLogEntry;
+  /** Usual value of each measured metric (median of the last 24 h); null when unmeasured or under 6 h of history. */
+  usual: Record<UsualMetric, number | null>;
   mean_entry: EquipmentLogEntry;
   throughput_trend_mbps_per_h: number;
   rx_drift_db_per_h: number;
@@ -170,6 +174,80 @@ export interface Agent1Result {
   };
   horizon_minutes: number;
   nodes: NodeForecastSeries[];
+}
+
+/** One measured metric of an equipment over its last 24 h. */
+export interface MeasurementSeries {
+  metric: UsualMetric;
+  label: string;
+  unit: string;
+  usual: number | null;
+  limits: { label: string; level: 'risk' | 'critique'; value: number }[];
+  points: { t: string; v: number }[];
+}
+
+/** GET /api/measurements: only what the source measures; empty when it measures nothing. */
+export interface MeasurementsResponse {
+  node_id: string;
+  series: MeasurementSeries[];
+}
+
+export type RxLevelState = 'normal' | 'mineure' | 'majeure' | 'critique';
+
+/** Forecast of one horizon, with the range that held 80 % of the training errors. */
+export interface RxForecastStep {
+  minutes: number;
+  rx_dbm: number;
+  low_dbm: number;
+  high_dbm: number;
+}
+
+export interface RxForecastLink {
+  node_id: string;
+  measured_at: string;
+  measured_dbm: number;
+  /** Median of the last 24 h (or of what is loaded). */
+  reference_dbm: number;
+  /** One step per listed horizon; null where the model is not trusted. */
+  steps: (RxForecastStep | null)[];
+  state_now: RxLevelState;
+  /** State at the chosen horizon. */
+  state_forecast: RxLevelState | null;
+  /** Past forecasts at the chosen horizon, compared with what was then measured. */
+  checks: number;
+  rmse_model_db: number | null;
+  rmse_persistence_db: number | null;
+}
+
+export interface RxForecastScore {
+  minutes: number;
+  accepted: boolean;
+  /** On the loaded data; null when it is too short. */
+  loaded: { n: number; rmse_model_db: number; rmse_persistence_db: number; coverage_pct: number } | null;
+  /** On the test days of the training month. */
+  test: { rmse_model_db: number; rmse_persistence_db: number; coverage_pct: number; coverage_fade_pct: number };
+}
+
+/** GET /api/forecast: received-level forecasts of the microwave links, and their check against measurements. */
+export interface RxForecastResponse {
+  source_name: string;
+  horizon_min: number;
+  horizons_min: number[];
+  model: { source: string; links: number };
+  /** Drops below the usual level that count as « à risque » and « critique ». */
+  limits: { risk_db: number; critique_db: number };
+  scores: RxForecastScore[];
+  links: RxForecastLink[];
+  /** Links and radio equipment without a forecast, grouped by reason. */
+  without_forecast: { reason: string; nodes: string[] }[];
+  /** Curves of one link. */
+  detail: {
+    node_id: string;
+    measured: { t: string; rx_dbm: number }[];
+    /** Values predicted `horizon_min` before each time. */
+    replay: { t: string; measured_dbm: number; predicted_dbm: number; low_dbm: number; high_dbm: number }[];
+    forecast: (RxForecastStep & { t: string })[];
+  } | null;
 }
 
 export interface TheoreticalParams {
@@ -280,8 +358,12 @@ export interface MetricDelta {
   /** Null when nothing forecasts this metric. */
   predicted: number | null;
   predicted_basis: 'modele' | 'tendance' | null;
-  theoretical: number;
+  /** What the measurement is compared with; null when there is nothing reliable to compare with. */
+  reference: number | null;
+  /** The equipment's own usual value, or the link budget when every parameter is known (synthetic set). */
+  reference_basis: 'habituel' | 'theorique' | null;
   measured_origin: DataOrigin;
+  /** Measured minus reference. */
   delta: number | null;
   delta_pct: number | null;
   unit: string;
@@ -314,7 +396,6 @@ export interface NodeAnomalyAssessment {
   preventive_actions: {
     priority: Priority;
     action: string;
-    command: string;
     eta_before_failure_min: number | null;
     expected_impact: string;
   }[];
@@ -340,7 +421,6 @@ export interface Agent3Result {
     status: HealthLevel;
     priority: Priority;
     action: string;
-    command: string;
     eta_before_failure_min: number | null;
   }[];
 }
@@ -806,11 +886,14 @@ export interface DegradationTrend {
   /** Critical level (Rx sensitivity or SNR threshold) and hours left before reaching it. */
   critical_level: number;
   eta_h: number | null;
+  /** Lowest level of the window when the measure has already risen again since, else null. */
+  recovering_from: number | null;
   unit: string;
 }
 
 export interface SupervisionDegradation {
-  state: 'en_panne' | 'degradation' | 'stable' | 'non_evalue';
+  /** `sans_signal`: no signal since the alarm history starts, so not a recent failure. */
+  state: 'en_panne' | 'sans_signal' | 'degradation' | 'stable' | 'non_evalue';
   summary: string;
   /** Earliest time before a critical level is reached, in hours. */
   eta_h: number | null;
@@ -893,6 +976,8 @@ export interface SupervisionResponse {
     p2: number;
     degrading: number;
     failed: number;
+    /** Without signal since the start of the data. */
+    silent: number;
     congested: number;
     congestion_risk: number;
     interference: number;
