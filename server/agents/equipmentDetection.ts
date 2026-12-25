@@ -10,7 +10,7 @@ import type {
  * Automatic identification of the radio equipment.
  *
  * The application supervises radio systems only: microwave links (FH, mmWave/E-band)
- * and the radio access network (2G, 3G, 4G, 5G base stations). Identification is
+ * and TETRA sites and the radio access network (2G, 3G, 4G, 5G base stations). Identification is
  * rule-based and deterministic: vendor signatures in sysDescr / model names, IANA
  * private enterprise numbers in sysObjectID, frequency bands and equipment names.
  * Equipment recognised as something else (core network, optical transport, IP routers)
@@ -66,6 +66,7 @@ const VENDORS: VendorSignature[] = [
   { vendor: 'Aviat Networks', enterprise: [2509], pattern: /aviat|harris\s*stratex|\beclipse\b|\bwtm\s?\d{4}|\bctr\s?8\d{3}/i },
   { vendor: 'Cambium Networks', enterprise: [17713], pattern: /cambium|\bptp\s?\d{3}\b/i },
   { vendor: 'Ubiquiti', enterprise: [41112], pattern: /ubiquiti|airfiber|airmax/i },
+  { vendor: 'Motorola Solutions', enterprise: [161], pattern: /motorola|dimetra/i },
   // Not radio, but recognised so that their equipment is reported out of scope
   { vendor: 'Cisco', enterprise: [9], pattern: /cisco|ios[- ]xr|\basr\s?9\d{2,3}\b|\bncs\s?\d{3,4}\b/i },
   { vendor: 'Juniper Networks', enterprise: [2636], pattern: /juniper|junos|\bmx\d{2,4}\b|\bacx\d{3,4}\b/i },
@@ -75,6 +76,7 @@ const VENDORS: VendorSignature[] = [
 export const TECH_LABELS: Record<TechPresetId, string> = {
   microwave_18ghz: 'faisceau hertzien',
   mmwave_60ghz: 'mmWave / E-band',
+  tetra_400: 'TETRA',
   gsm_900: '2G (GSM)',
   umts_2100: '3G (UMTS)',
   lte_1800: '4G (LTE)',
@@ -89,6 +91,7 @@ export function systemOf(tech: TechPresetId): RadioSystem {
 const TEXT_TECH_RULES: { pattern: RegExp; tech: TechPresetId }[] = [
   // \b keeps "Baseband" from reading as E-band
   { pattern: /\be-?band\b|\b(70|80)\s?ghz\b|\bv-?band\b|60\s?ghz|\bmmw/i, tech: 'mmwave_60ghz' },
+  { pattern: /tetra(?!pol)|dimetra/i, tech: 'tetra_400' },
   { pattern: /gnodeb|\bgnb\b|\b5g\b|\bnr\b|\bnsa\b|\b5g\s?nr\b/i, tech: 'nr_5g_3500' },
   { pattern: /enodeb|\benb\b|\blte\b|\b4g\b|\be-?utran\b/i, tech: 'lte_1800' },
   { pattern: /(?<![eg])nodeb|\bumts\b|wcdma|\bhspa\+?|\b3g\b|\brnc\b|\butran\b/i, tech: 'umts_2100' },
@@ -136,6 +139,7 @@ function techFromHint(raw: string): TechPresetId | null {
 function techFromFrequency(ghz: number): { tech: TechPresetId | null; out: string | null; note: string } | null {
   if (!Number.isFinite(ghz) || ghz <= 0) return null;
   if (ghz >= 150_000) return { tech: null, out: 'transport optique (porteuse ~190 THz)', note: 'porteuse optique' };
+  if (ghz >= 0.38 && ghz <= 0.47) return { tech: 'tetra_400', out: null, note: 'bande 380-470 MHz : TETRA le plus probable' };
   if (ghz < 0.4) return null;
   if (ghz < 1.0) return { tech: 'gsm_900', out: null, note: 'bande 700-900 MHz : 2G (GSM 900) le plus probable, 4G/5G possibles' };
   if (ghz < 1.9) return { tech: 'lte_1800', out: null, note: 'bande 1800 MHz : 4G (LTE 1800) le plus probable, 2G possible' };
@@ -150,6 +154,7 @@ function techFromFrequency(ghz: number): { tech: TechPresetId | null; out: strin
 function techFromNodeName(nodeId: string): TechPresetId | null {
   const s = nodeId.toUpperCase();
   if (/MMW|60G|(^|[^A-Z])E-?BAND/.test(s)) return 'mmwave_60ghz';
+  if (/TETRA(?!POL)|(^|[^A-Z])TBS([^A-Z]|$)/.test(s)) return 'tetra_400';
   if (/GNB|GNODEB|5G|\bNR\b/.test(s)) return 'nr_5g_3500';
   if (/ENB|ENODEB|LTE|4G/.test(s)) return 'lte_1800';
   if (/NODEB|UMTS|WCDMA|3G|RNC/.test(s)) return 'umts_2100';

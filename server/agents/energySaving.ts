@@ -8,7 +8,7 @@ import type {
   SupervisedNode,
   SupervisionResponse,
 } from '../../shared/types.js';
-import { systemOf } from './equipmentDetection.js';
+import { systemOf, TECH_LABELS } from './equipmentDetection.js';
 import { haversineKm, positionOf } from './supervisorAgent.js';
 import { TECH_PRESETS } from './theoreticalSimAgent.js';
 
@@ -223,13 +223,16 @@ export function runEnergySaving(input: EnergyInput): EnergyResponse {
     // -- Full cell sleep: a co-located cell takes the traffic
     const lowRun = longestRun(samples, LOW_LOAD);
     let full: EnergyAction | null = null;
-    if (lowRun.length * stepMin >= MIN_WINDOW_MIN) {
+    // A TETRA site carries safety communications: it is never switched off whole
+    if (tech !== 'tetra_400' && lowRun.length * stepMin >= MIN_WINDOW_MIN) {
       const peakThr = Math.max(...lowRun.map((s) => s.thr));
       const runAvg = lowRun.reduce((a, s) => a + s.load, 0) / lowRun.length;
       const around = cell.position
         ? [...cells.values()].filter(
             (c) =>
               c.k !== cell.k &&
+              // TETRA terminals cannot move to a public cell, nor the reverse
+              c.sup.tech_label !== TECH_LABELS.tetra_400 &&
               c.sup.system === 'acces_radio' &&
               c.position !== null &&
               haversineKm(cell.position!, c.position) <= OVERLAP_KM
@@ -301,7 +304,9 @@ export function runEnergySaving(input: EnergyInput): EnergyResponse {
         const savingW = EARTH.p0_w;
         const id = `${cell.k}:veille_partielle:`;
         const what =
-          tech === 'gsm_900'
+          tech === 'tetra_400'
+            ? 'Couper les porteuses secondaires (garder la porteuse principale, qui porte le canal de contrôle MCCH)'
+            : tech === 'gsm_900'
             ? 'Couper les TRX de trafic (garder le TRX BCCH)'
             : tech === 'nr_5g_3500'
               ? 'Couper la moitié des voies d’antenne (muting) et activer la veille de symboles (micro-DTX)'
@@ -323,7 +328,7 @@ export function runEnergySaving(input: EnergyInput): EnergyResponse {
           precaution: `Débit crête réduit : avec une seule voie, la charge passe à ≈ ${fmt(Math.min(100, peak * 200), 0)} % au plus fort de la période (moyenne ${fmt(runAvg * 200, 0)} %).`,
           wake_up: `Remise en service dès que la charge dépasse ${fmt(PARTIAL_LOAD * 100, 0)} %.`,
           confidence: cell.txMeasured ? 'moyenne' : 'faible',
-          team: tech === 'gsm_900' ? 'Radio (RAN)' : team,
+          team: tech === 'gsm_900' || tech === 'tetra_400' ? 'Radio (RAN)' : team,
           decision: decisions.get(id) ?? null,
         };
       } else if (!full) {

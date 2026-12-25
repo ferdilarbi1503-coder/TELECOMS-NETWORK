@@ -1,9 +1,10 @@
 export type Priority = 'critical' | 'high' | 'medium' | 'low';
 export type HealthLevel = 'normal' | 'risk' | 'critique';
-/** Radio technologies supervised: microwave links and the 2G-5G radio access network. */
+/** Radio technologies supervised: microwave links, TETRA and the 2G-5G radio access network. */
 export type TechPresetId =
   | 'microwave_18ghz'
   | 'mmwave_60ghz'
+  | 'tetra_400'
   | 'gsm_900'
   | 'umts_2100'
   | 'lte_1800'
@@ -153,6 +154,8 @@ export interface Agent1Result {
     val_samples: number;
     epochs: TrainingEpochMetric[];
     rmse_mbps: number | null;
+    /** Same error as a share of each equipment's capacity: comparable between a 0.03 Mbps TETRA site and a 400 Mbps link. */
+    rmse_capacity_pct: number | null;
     mae_mbps: number | null;
     mape_pct: number | null;
     r2_score: number | null;
@@ -204,6 +207,9 @@ export interface RxForecastStep {
 
 export interface RxForecastLink {
   node_id: string;
+  tech: TechPresetId;
+  /** Learnt model, or straight line through the last 6 h where it was more accurate. */
+  method: 'modele' | 'tendance';
   measured_at: string;
   measured_dbm: number;
   /** Median of the last 24 h (or of what is loaded). */
@@ -228,7 +234,18 @@ export interface RxForecastScore {
   test: { rmse_model_db: number; rmse_persistence_db: number; coverage_pct: number; coverage_fade_pct: number };
 }
 
-/** GET /api/forecast: received-level forecasts of the microwave links, and their check against measurements. */
+/** How the level of one technology is predicted, and how well, at the chosen horizon. */
+export interface RxForecastSystem {
+  tech: TechPresetId;
+  /** Equipment predicted, out of those loaded. */
+  predicted: number;
+  equipment: number;
+  /** « reel »: learnt offline on a month of real links; « charge »: learnt on the first part of the loaded data. */
+  learnt_on: 'reel' | 'charge';
+  loaded: RxForecastScore['loaded'];
+}
+
+/** GET /api/forecast: received-level forecasts of every radio system, and their check against measurements. */
 export interface RxForecastResponse {
   source_name: string;
   horizon_min: number;
@@ -236,7 +253,11 @@ export interface RxForecastResponse {
   model: { source: string; links: number };
   /** Drops below the usual level that count as « à risque » and « critique ». */
   limits: { risk_db: number; critique_db: number };
+  /** Offline microwave model, by horizon. */
   scores: RxForecastScore[];
+  systems: RxForecastSystem[];
+  /** All the systems together, at the chosen horizon. */
+  overall: RxForecastScore['loaded'];
   /** Added on each side of the learnt error range now, from the forecasts verified in the last 2 h. */
   widening_db: number;
   links: RxForecastLink[];

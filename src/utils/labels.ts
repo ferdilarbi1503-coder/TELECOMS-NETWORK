@@ -17,6 +17,7 @@ export const PRIORITY_LABELS: Record<Priority, string> = {
 export const TECH_LABELS: Record<TechPresetId, string> = {
   microwave_18ghz: 'Faisceau hertzien',
   mmwave_60ghz: 'FH mmWave / E-band',
+  tetra_400: 'Radio mobile TETRA',
   gsm_900: 'Accès radio 2G (GSM)',
   umts_2100: 'Accès radio 3G (UMTS)',
   lte_1800: 'Accès radio 4G (LTE)',

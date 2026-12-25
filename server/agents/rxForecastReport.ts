@@ -4,9 +4,12 @@ import type {
   RxForecastResponse,
   RxForecastScore,
   RxForecastStep,
+  RxForecastSystem,
   RxLevelState,
+  TechPresetId,
 } from '../../shared/types.js';
 import { clampHorizon, formatHorizon } from '../../shared/horizon.js';
+import { TECH_LABELS } from './equipmentDetection.js';
 import { inferTechFromNodeId } from './logTrainingAgent.js';
 import {
   checkReplay,
@@ -26,14 +29,11 @@ import {
   type RxReplayPoint,
   type RxSample,
 } from './rxForecast.js';
+import { horizonSteps, learnLocalByTech, localMethod, predictLocalRx, type LocalRxModel } from './rxLocalForecast.js';
 import { DEFAULT_ANOMALY_THRESHOLDS } from './anomalyDetectionAgent.js';
 import { rxFloorDbm } from './theoreticalSimAgent.js';
 import { RX_FORECAST } from './rxForecastWeights.js';
 
-/** The chosen horizon and three steps on the way to it. */
-export const horizonSteps = (minutes: number): number[] => [
-  ...new Set([0.25, 0.5, 0.75, 1].map((f) => Math.max(1, Math.round(minutes * f)))),
-];
 const DAY_MS = 24 * 3_600_000;
 
 const r2 = (v: number) => Number(v.toFixed(2));
@@ -69,6 +69,14 @@ interface Link {
   floor: number;
 }
 
+/** Equipment of the systems without an offline model. */
+interface OtherSystem {
+  id: string;
+  tech: TechPresetId;
+  samples: RxSample[];
+  floor: number;
+}
+
 /** Forecasts of every link, and what the same model would have said over the last 24 h. */
 export function buildRxForecast(
   sourceName: string,
@@ -90,13 +98,17 @@ export function buildRxForecast(
   const exclude = (reason: string, id: string) => without.set(reason, [...(without.get(reason) ?? []), id]);
 
   const links: Link[] = [];
+  const others: OtherSystem[] = [];
+  const equipment = new Map<TechPresetId, number>();
   for (const [id, rows] of byNode) {
     const latest = rows.reduce((a, b) => (Date.parse(b.timestamp) >= Date.parse(a.timestamp) ? b : a));
-    if ((latest.tech_type ?? inferTechFromNodeId(id)) !== 'microwave_18ghz') {
-      exclude('le modèle est appris sur des faisceaux hertziens seulement', id);
+    const tech = latest.tech_type ?? inferTechFromNodeId(id);
+    equipment.set(tech, (equipment.get(tech) ?? 0) + 1);
+    const samples = rxSamples(rows).sort((a, b) => a.t - b.t);
+    if (tech !== 'microwave_18ghz') {
+      others.push({ id, tech, samples, floor: rxFloorDbm(tech, latest.modulation) });
       continue;
     }
-    const samples = rxSamples(rows).sort((a, b) => a.t - b.t);
     const features = samples.length > 0 ? rxFeatures(samples, samples.length - 1) : null;
     if (!features) {
       exclude('il faut 6 h de niveaux Rx mesurés, au moins toutes les 5 min', id);
@@ -167,6 +179,8 @@ export function buildRxForecast(
     const score = scoreReplay(replays.get(l.id)!);
     return {
       node_id: l.id,
+      tech: 'microwave_18ghz',
+      method: 'modele',
       measured_at: iso(last.t),
       measured_dbm: r2(last.rx),
       reference_dbm: r2(reference),
@@ -178,11 +192,74 @@ export function buildRxForecast(
       rmse_persistence_db: score && r2(score.rmse_persistence),
     };
   });
+
+  // TETRA, GSM and the other systems: one model per technology, learnt on the loaded data
+  const local = learnLocalByTech(others, horizon);
+  const usableOthers = others.filter((o) => {
+    const model = local.get(o.tech)!;
+    if (predictLocalRx(model, o.id, horizon)) return true;
+    const learntAt = model.horizons.get(horizon);
+    exclude(
+      !model.now.has(o.id)
+        ? 'il faut 6 h de niveaux Rx mesurés à intervalle régulier, sans longue interruption'
+        : !learntAt
+          ? `${TECH_LABELS[o.tech]} : données trop courtes pour apprendre et vérifier un modèle à +${formatHorizon(horizon)}`
+          : `à +${formatHorizon(horizon)}, ni le modèle ni la tendance ne font mieux que « le niveau ne change pas » sur cet équipement`,
+      o.id
+    );
+    return false;
+  });
+  for (const o of usableOthers) {
+    const model = local.get(o.tech)!;
+    const last = o.samples[o.samples.length - 1];
+    const reference = usualValue(o.samples.map((s) => ({ t: s.t, v: s.rx }))) ?? last.rx;
+    const steps = shownHorizons.map((m) => localStep(model, o, m));
+    const at = steps[shownHorizons.indexOf(horizon)]!;
+    const score = scoreReplay(model.horizons.get(horizon)?.nodes.get(o.id)?.replay ?? []);
+    rows.push({
+      node_id: o.id,
+      tech: o.tech,
+      method: localMethod(model, o.id)!,
+      measured_at: iso(last.t),
+      measured_dbm: r2(last.rx),
+      reference_dbm: r2(reference),
+      steps,
+      state_now: rxLevelState(last.rx, reference, o.floor, limits),
+      state_forecast: rxLevelState(at.rx_dbm, reference, o.floor, limits),
+      checks: score?.n ?? 0,
+      rmse_model_db: score && r2(score.rmse_model),
+      rmse_persistence_db: score && r2(score.rmse_persistence),
+    });
+  }
+
+  const measuredScore = (points: RxReplayPoint[]): RxForecastScore['loaded'] => {
+    const s = scoreReplay(points);
+    return s && { n: s.n, rmse_model_db: r2(s.rmse_model), rmse_persistence_db: r2(s.rmse_persistence), coverage_pct: coverage(points) };
+  };
+  // Checked forecasts of each technology, including the equipment where nothing beat « le niveau ne change pas »
+  const verified = new Map<TechPresetId, RxReplayPoint[]>(
+    [...equipment.keys()].map((tech) => [
+      tech,
+      tech === 'microwave_18ghz'
+        ? checks.get(horizon) ? widened.get(horizon)!.flat() : []
+        : [...(local.get(tech)?.horizons.get(horizon)?.nodes.values() ?? [])].flatMap((n) => n.replay),
+    ])
+  );
+  const systems = [...equipment].map(([tech, n]): RxForecastSystem => ({
+    tech,
+    predicted: rows.filter((r) => r.tech === tech).length,
+    equipment: n,
+    learnt_on: tech === 'microwave_18ghz' ? 'reel' : 'charge',
+    loaded: measuredScore(verified.get(tech)!),
+  }));
+
   // Largest expected change first
   const change = (r: RxForecastLink) => Math.abs((r.steps[shownHorizons.indexOf(horizon)]?.rx_dbm ?? r.measured_dbm) - r.measured_dbm);
   rows.sort((a, b) => change(b) - change(a));
 
-  const shown = usable.find((l) => l.id === node) ?? usable.find((l) => l.id === rows[0]?.node_id);
+  const shownId = rows.some((r) => r.node_id === node) ? node : rows[0]?.node_id;
+  const shown = usable.find((l) => l.id === shownId);
+  const shownOther = usableOthers.find((o) => o.id === shownId);
   return {
     source_name: sourceName,
     horizon_min: horizon,
@@ -190,14 +267,27 @@ export function buildRxForecast(
     model: { source: RX_FORECAST.source, links: RX_FORECAST.links },
     limits,
     scores,
+    systems,
+    overall: measuredScore([...verified.values()].flat()),
     widening_db: r2(links.length > 0 ? wideningAt(Math.max(...links.map((l) => l.samples[l.samples.length - 1].t)))(horizon) : 0),
     links: rows,
     without_forecast: [...without].map(([reason, nodes]) => ({ reason, nodes })),
-    detail: shown ? detailOf(shown, replays.get(shown.id)!, horizon, wideningAt(shown.samples[shown.samples.length - 1].t)) : null,
+    detail: shown
+      ? detailOf(shown, replays.get(shown.id)!, horizon, (m) => stepAt(shown.samples[shown.samples.length - 1].rx, shown.features, m, wideningAt(shown.samples[shown.samples.length - 1].t)(m)))
+      : shownOther
+        ? detailOf(shownOther, local.get(shownOther.tech)!.horizons.get(horizon)?.nodes.get(shownOther.id)?.replay ?? [], horizon, (m) => localStep(local.get(shownOther.tech)!, shownOther, m))
+        : null,
   };
 }
 
-function detailOf(l: Link, replay: RxReplayPoint[], horizon: number, widening: (minutes: number) => number): RxForecastResponse['detail'] {
+function localStep(model: LocalRxModel, o: OtherSystem, minutes: number): RxForecastStep | null {
+  const p = predictLocalRx(model, o.id, minutes);
+  if (!p) return null;
+  const rx = o.samples[o.samples.length - 1].rx + p.change;
+  return { minutes, rx_dbm: r2(rx), low_dbm: r2(rx + p.band[0]), high_dbm: r2(rx + p.band[1]) };
+}
+
+function detailOf(l: { id: string; samples: RxSample[] }, replay: RxReplayPoint[], horizon: number, step: (minutes: number) => RxForecastStep | null): RxForecastResponse['detail'] {
   const last = l.samples[l.samples.length - 1];
   // A point every 5 min, or 48 points for long horizons, ending exactly at the chosen one
   const n = Math.min(48, Math.max(1, Math.round(horizon / 5)));
@@ -205,7 +295,7 @@ function detailOf(l: Link, replay: RxReplayPoint[], horizon: number, widening: (
   return {
     node_id: l.id,
     measured: l.samples.filter((s) => s.t >= last.t - DAY_MS).map((s) => ({ t: iso(s.t), rx_dbm: r2(s.rx) })),
-    replay: replay.map((p) => ({
+    replay: replay.filter((p) => p.t >= last.t - DAY_MS).map((p) => ({
       t: iso(p.t),
       measured_dbm: r2(p.measured),
       predicted_dbm: r2(p.predicted),
@@ -213,7 +303,7 @@ function detailOf(l: Link, replay: RxReplayPoint[], horizon: number, widening: (
       high_dbm: r2(p.high),
     })),
     forecast: minutes.flatMap((m) => {
-      const s = stepAt(last.rx, l.features, m, widening(m));
+      const s = step(m);
       return s ? [{ ...s, t: iso(last.t + m * 60_000) }] : [];
     }),
   };

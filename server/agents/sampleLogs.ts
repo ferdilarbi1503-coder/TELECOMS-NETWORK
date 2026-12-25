@@ -43,6 +43,7 @@ export const DEFAULT_SAMPLE_PROFILES: SampleProfile[] = [
   { node_id: 'GNB-5G-05', site: [33.2600, -7.5800], tech_type: 'nr_5g_3500', distance_km: 0.3, frequency_ghz: 3.5, bandwidth_mhz: 100, tx_power_dbm: 43, modulation: 16, scenario: 'low_traffic' },
   // A jammer switched on near the cell: sudden SNR collapse, received level unchanged
   { node_id: 'ENB-4G-03', site: [34.0105, -6.8352], tech_type: 'lte_1800', distance_km: 0.8, frequency_ghz: 1.8, bandwidth_mhz: 20, tx_power_dbm: 46, modulation: 16, scenario: 'jamming' },
+  { node_id: 'TETRA-01', site: [34.0402, -6.8105], tech_type: 'tetra_400', distance_km: 3.0, frequency_ghz: 0.39, bandwidth_mhz: 0.025, tx_power_dbm: 44, modulation: 4, scenario: 'normal' },
 ];
 
 export function generateSampleEquipmentLogs(seed = 42, stepsPerNode = 48): EquipmentLogEntry[] {
@@ -64,7 +65,10 @@ export function generateSampleEquipmentLogs(seed = 42, stepsPerNode = 48): Equip
 
     const baseRx = baseline.theoretical_rx_dbm;
     const baseSnr = Math.max(19, baseline.theoretical_snr_db);
-    const capacity = Math.max(200, Math.round(baseline.effective_capacity_mbps));
+    const narrowband = profile.tech_type === 'gsm_900' || profile.tech_type === 'tetra_400';
+    const capacity = narrowband ? baseline.effective_capacity_mbps : Math.max(200, Math.round(baseline.effective_capacity_mbps));
+    const floor = (mbps: number) => Math.min(mbps, capacity * 0.02);
+    const digits = narrowband ? 5 : 2;
     const baseLat = Math.max(1.2, baseline.theoretical_latency_ms);
 
     for (let t = 0; t < stepsPerNode; t++) {
@@ -121,8 +125,8 @@ export function generateSampleEquipmentLogs(seed = 42, stepsPerNode = 48): Equip
       }
 
       loadRatio = clip(loadRatio, 0.02, 0.98);
-      const throughput = clip(capacity * loadRatio, 5, capacity * 1.0);
-      const txRate = clip(throughput * rng.uniform(0.99, 1.02), 5, capacity * 1.03);
+      const throughput = clip(capacity * loadRatio, floor(5), capacity * 1.0);
+      const txRate = clip(throughput * rng.uniform(0.99, 1.02), floor(5), capacity * 1.03);
       const packetLoss = clip(
         (ber > 1e-4 ? 2.8 : ber > 1e-5 ? 0.6 : 0.01) +
           (loadRatio > 0.85 ? (loadRatio - 0.85) * 20 : 0) +
@@ -130,7 +134,7 @@ export function generateSampleEquipmentLogs(seed = 42, stepsPerNode = 48): Equip
         0,
         12
       );
-      const rxRate = clip(txRate * (1 - packetLoss / 100), 1, capacity * 1.03);
+      const rxRate = clip(txRate * (1 - packetLoss / 100), floor(1), capacity * 1.03);
       const jitter = clip(latency * rng.uniform(0.06, 0.16), 0.1, 35);
       const cpu = clip(loadRatio * 0.86 + rng.uniform(0.02, 0.08), 0.05, 0.99);
 
@@ -138,9 +142,9 @@ export function generateSampleEquipmentLogs(seed = 42, stepsPerNode = 48): Equip
         timestamp: ts,
         node_id: profile.node_id,
         tech_type: profile.tech_type,
-        tx_rate_mbps: Number(txRate.toFixed(2)),
-        rx_rate_mbps: Number(rxRate.toFixed(2)),
-        throughput_mbps: Number(throughput.toFixed(2)),
+        tx_rate_mbps: Number(txRate.toFixed(digits)),
+        rx_rate_mbps: Number(rxRate.toFixed(digits)),
+        throughput_mbps: Number(throughput.toFixed(digits)),
         capacity_mbps: capacity,
         tx_power_dbm: Number(txPower.toFixed(2)),
         rx_power_dbm: Number(rxPower.toFixed(2)),

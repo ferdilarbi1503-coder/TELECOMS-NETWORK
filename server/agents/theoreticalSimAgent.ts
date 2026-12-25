@@ -31,6 +31,28 @@ export const TECH_PRESETS: Record<TechPresetId, TheoreticalParams> = {
     packet_size_bytes: 1500,
     num_channels: 8,
   },
+  tetra_400: {
+    // TETRA site (private mobile radio, 380-430 MHz), downlink to a handheld at the cell edge.
+    // π/4-DQPSK, 25 kHz carrier, 4 time slots of 7.2 kbit/s each
+    tech_preset: 'tetra_400',
+    frequency_ghz: 0.39,
+    distance_km: 3,
+    bandwidth_mhz: 0.025,
+    tx_power_dbm: 44,
+    tx_gain_dbi: 10,
+    rx_gain_dbi: 0,
+    tx_loss_db: 2,
+    rx_loss_db: 0,
+    misc_loss_db: 3,
+    noise_figure_db: 8,
+    rain_rate_mmh: 0,
+    modulation: 4,
+    rx_sensitivity_dbm: -103, // ETSI EN 300 392-2 dynamic reference sensitivity of a mobile station
+    spectral_efficiency_overhead: 0.576,
+    utilization_rho: 0.6,
+    packet_size_bytes: 140, // short data message
+    num_channels: 4,
+  },
   gsm_900: {
     // 2G macro cell, downlink to a handset at the cell edge (GMSK modelled as a 4-point constellation)
     tech_preset: 'gsm_900',
@@ -256,8 +278,12 @@ export function computeTheoreticalLink(
   // Base stations: cell-edge downlink with a cellular path-loss model; microwave links: free space + rain
   const isAccess = systemOf(params.tech_preset) === 'acces_radio';
   const distKm = Math.max(0.05, params.distance_km);
-  // A GSM carrier is 0.2 MHz wide
-  const bwMhz = Math.max(0.1, params.bandwidth_mhz);
+  // A GSM carrier is 0.2 MHz wide, a TETRA one 0.025 MHz
+  const bwMhz = Math.max(0.01, params.bandwidth_mhz);
+  // Narrow carriers need decimals: 0.029 Mbps, not 0
+  const rate = (v: number) => v.toFixed(v < 1 ? 4 : 1);
+  // The cellular model starts at 0.5 GHz
+  const pathGhz = Math.max(params.frequency_ghz, 0.5);
   const bwHz = bwMhz * 1e6;
   const kBitsPerSymbol = Math.log2(params.modulation);
 
@@ -266,7 +292,7 @@ export function computeTheoreticalLink(
 
   if (isAccess) {
     // 3GPP TR 38.901 UMa NLOS, user terminal at 1.5 m: PL = 13.54 + 39.08·log10(d_m) + 20·log10(f_GHz)
-    fsplDb = 13.54 + 39.08 * Math.log10(Math.max(distKm * 1000, 10)) + 20 * Math.log10(Math.max(params.frequency_ghz, 0.5));
+    fsplDb = 13.54 + 39.08 * Math.log10(Math.max(distKm * 1000, 10)) + 20 * Math.log10(pathGhz);
   } else {
     fsplDb = 92.45 + 20 * Math.log10(distKm) + 20 * Math.log10(Math.max(params.frequency_ghz, 0.1));
   }
@@ -334,6 +360,9 @@ export function computeTheoreticalLink(
     ...(isAccess
       ? []
       : ['Disponibilité : trajets multiples du mois le plus défavorable (Vigants-Barnett, climat et terrain moyens, c = 1), avec la marge par temps clair. Les coupures dues à la pluie n’y sont pas comptées.']),
+    ...(isAccess && params.frequency_ghz < 0.5
+      ? [`Fréquence de ${params.frequency_ghz} GHz sous le domaine du modèle 38.901 : l’affaiblissement est calculé à 0,5 GHz, donc un peu surestimé.`]
+      : []),
     'Bruit thermique calculé à T₀ = 290 K (N₀ = −174 dBm/Hz + NF).',
     'Capacité de Shannon-Hartley SISO idéale en canal AWGN (sans gain MIMO spatial).',
     `Taux d’erreur binaire ${params.modulation}-QAM calculé en canal AWGN pur (sans fading sélectif ni gain FEC).`,
@@ -381,7 +410,7 @@ export function computeTheoreticalLink(
     {
       name: 'Capacité Shannon (MHz → Mbps)',
       status: 'ok',
-      detail: `${bwMhz} MHz × log2(1 + SNR_lin) = ${shannonCapacityMbps.toFixed(1)} Mbps (1 MHz · bit/s/Hz = 1 Mbps).`,
+      detail: `${bwMhz} MHz × log2(1 + SNR_lin) = ${rate(shannonCapacityMbps)} Mbps (1 MHz · bit/s/Hz = 1 Mbps).`,
     },
     {
       name: 'Latence M/M/1 (m, bits, Mbps → ms)',
@@ -398,7 +427,7 @@ export function computeTheoreticalLink(
           id: 'path_loss',
           label: 'Affaiblissement de propagation — 3GPP TR 38.901 UMa NLOS',
           formula: 'PL = 13.54 + 39.08·log10(d_m) + 20·log10(f_GHz)',
-          substitution: `13.54 + 39.08·log10(${(distKm * 1000).toFixed(0)}) + 20·log10(${params.frequency_ghz.toFixed(2)})`,
+          substitution: `13.54 + 39.08·log10(${(distKm * 1000).toFixed(0)}) + 20·log10(${pathGhz.toFixed(2)})`,
           result: fsplDb.toFixed(2),
           unit: 'dB',
           note: `Macro-cellule urbaine, terminal à 1,5 m, sans visibilité directe. Pertes pluie/gaz : ${extraLossDb.toFixed(2)} dB.`,
@@ -450,16 +479,16 @@ export function computeTheoreticalLink(
       substitution: `${theoreticalRxDbm.toFixed(2)} − (${noiseFloorDbm.toFixed(2)})`,
       result: theoreticalSnrDb.toFixed(2),
       unit: 'dB',
-      note: `Bruit thermique à T₀=290 K sur B = ${bwMhz.toFixed(0)} MHz (${bwHz.toExponential(1)} Hz), NF = ${params.noise_figure_db.toFixed(1)} dB.`,
+      note: `Bruit thermique à T₀=290 K sur B = ${bwMhz} MHz (${bwHz.toExponential(1)} Hz), NF = ${params.noise_figure_db.toFixed(1)} dB.`,
     },
     {
       id: 'shannon',
       label: 'Capacité théorique — Shannon-Hartley',
       formula: 'C = B · log2(1 + 10^(SNR/10))',
-      substitution: `${bwMhz.toFixed(0)} · log2(1 + ${snrLin.toFixed(1)})`,
-      result: shannonCapacityMbps.toFixed(1),
+      substitution: `${bwMhz} · log2(1 + ${snrLin.toFixed(1)})`,
+      result: rate(shannonCapacityMbps),
       unit: 'Mbps',
-      note: `Débit utile effectif (${params.modulation}-QAM, η=${params.spectral_efficiency_overhead}) : ${effectiveCapacityMbps.toFixed(1)} Mbps.`,
+      note: `Débit utile effectif (${params.modulation}-QAM, η=${params.spectral_efficiency_overhead}) : ${rate(effectiveCapacityMbps)} Mbps.`,
     },
     {
       id: 'ber',
@@ -495,9 +524,9 @@ export function computeTheoreticalLink(
     noise_floor_dbm: Number(noiseFloorDbm.toFixed(2)),
     theoretical_snr_db: Number(theoreticalSnrDb.toFixed(2)),
     eb_n0_db: Number(ebN0Db.toFixed(2)),
-    shannon_capacity_mbps: Number(shannonCapacityMbps.toFixed(2)),
-    effective_capacity_mbps: Number(effectiveCapacityMbps.toFixed(2)),
-    modulation_max_mbps: Number(modulationMaxMbps.toFixed(2)),
+    shannon_capacity_mbps: Number(shannonCapacityMbps.toFixed(4)),
+    effective_capacity_mbps: Number(effectiveCapacityMbps.toFixed(4)),
+    modulation_max_mbps: Number(modulationMaxMbps.toFixed(4)),
     theoretical_ber: Number(theoreticalBer.toExponential(2)),
     propagation_delay_ms: Number(propDelayMs.toFixed(3)),
     queuing_delay_ms: Number(queuingDelayMs.toFixed(3)),
@@ -572,6 +601,7 @@ export function runTheoreticalSimAgent(
   const MAX_DIST_KM: Record<TechPresetId, number> = {
     microwave_18ghz: 28,
     mmwave_60ghz: 4,
+    tetra_400: 15,
     gsm_900: 8,
     umts_2100: 5,
     lte_1800: 5,
@@ -604,7 +634,7 @@ export function runTheoreticalSimAgent(
       bandwidth_mhz: n.latest_entry.bandwidth_mhz ?? preset.bandwidth_mhz,
       modulation: n.latest_entry.modulation ?? preset.modulation,
       utilization_rho: clip(
-        n.latest_entry.throughput_mbps / Math.max(n.latest_entry.capacity_mbps, 1),
+        n.latest_entry.throughput_mbps / Math.max(n.latest_entry.capacity_mbps, 1e-6),
         0.05,
         0.96
       ),

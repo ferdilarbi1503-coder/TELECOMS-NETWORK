@@ -3,6 +3,7 @@
 Plateforme web de supervision et de maintenance préventive des **systèmes radio** :
 
 - **faisceaux hertziens** : FH de 6 à 50 GHz, et mmWave / E-band de 50 à 100 GHz ;
+- **radio mobile professionnelle** : TETRA (380 à 470 MHz) ;
 - **réseau d'accès radio** : stations de base 2G (GSM), 3G (UMTS), 4G (LTE) et 5G (NR).
 
 Elle lit les mesures et les alarmes des équipements (import Excel ou CSV, collecte SNMP). Elle les compare à un bilan de liaison théorique et classe chaque équipement en **normal**, **risque** ou **critique**, avec des actions préventives. Elle estime aussi le risque de panne à quelques heures.
@@ -61,12 +62,13 @@ Les types partagés entre serveur et interface sont dans [shared/types.ts](share
 
 ### Technologies et modèles de propagation
 
-L'agent 2 propose 6 préréglages, un par technologie. Les valeurs de chaque préréglage sont consultables via `GET /api/agents/presets`.
+L'agent 2 propose 7 préréglages, un par technologie. Les valeurs de chaque préréglage sont consultables via `GET /api/agents/presets`.
 
 | Préréglage | Système | Point de référence | Affaiblissement et disponibilité |
 |---|---|---|---|
 | FH 18 GHz | Faisceau hertzien | Bond de 10 km, 256-QAM | Espace libre (ITU-R P.525), pluie (P.838-3), gaz (P.676, par plage de fréquence), trajets multiples Vigants-Barnett |
 | mmWave 60 GHz | Faisceau hertzien | Bond de 0,7 km, 64-QAM | Idem |
+| TETRA 400 MHz | Accès radio | Terminal à 3 km, porteuse de 25 kHz, 4 × 7,2 kbit/s | Idem 2G ; affaiblissement calculé à 0,5 GHz, limite basse du modèle, donc un peu surestimé |
 | 2G GSM 900 | Accès radio | Terminal à 3 km, porteuse de 200 kHz | 3GPP TR 38.901 UMa NLOS, masquage log-normal σ = 8 dB |
 | 3G UMTS 2100 | Accès radio | Terminal à 1 km, QPSK | Idem |
 | 4G LTE 1800 | Accès radio | Terminal à 0,8 km, 20 MHz, 16-QAM | Idem |
@@ -93,7 +95,7 @@ La technologie de chaque équipement est détectée automatiquement (voir plus b
 
 Au démarrage, le serveur charge [data/openrainer_lepida_fh_real.csv](data/openrainer_lepida_fh_real.csv) : 3 408 relevés réels de 12 liaisons FH sur 24 h (du 18 août 2022 à 07:38 au 19 août à 07:13 UTC, Émilie-Romagne), dont une tempête. Ces 24 h permettent de comparer les prédictions passées aux mesures. Les relevés manquants dans la source sont laissés de côté, jamais remplis ([scripts/extend_openrainer_fh.py](scripts/extend_openrainer_fh.py)). Source : OpenRainER-CML, Lepida S.c.p.A., DOI [10.5281/zenodo.10593848](https://doi.org/10.5281/zenodo.10593848), licence CC BY 4.0.
 
-Ce jeu ne contient que la puissance émise et reçue, la fréquence et la distance. Le débit, le SNR, le BER et la latence en sont absents. Ils sont affichés « non mesuré », sans prévision. Conséquence : le modèle de **débit** ne s'entraîne pas sur ce jeu, et l'agent 1 l'indique dans ses limitations. Le niveau reçu, lui, est prévu par un modèle appris (voir « Prévision du niveau reçu »). Pour obtenir un modèle de débit entraîné, importez des journaux qui contiennent ces mesures, ou utilisez le jeu synthétique intégré (`POST /api/agents/run-pipeline` avec `{"useSample": true}`). Ce jeu synthétique compte 11 équipements, avec toutes les technologies : FH, mmWave, 2G, 3G, 4G et 5G.
+Ce jeu ne contient que la puissance émise et reçue, la fréquence et la distance. Le débit, le SNR, le BER et la latence en sont absents. Ils sont affichés « non mesuré », sans prévision. Conséquence : le modèle de **débit** ne s'entraîne pas sur ce jeu, et l'agent 1 l'indique dans ses limitations. Le niveau reçu, lui, est prévu par un modèle appris (voir « Prévision du niveau reçu »). Pour obtenir un modèle de débit entraîné, importez des journaux qui contiennent ces mesures, ou utilisez le jeu synthétique intégré (`POST /api/agents/run-pipeline` avec `{"useSample": true}`). Ce jeu synthétique compte 16 équipements, avec toutes les technologies : FH, mmWave, TETRA, 2G, 3G, 4G et 5G.
 
 #### Alarmes de démonstration, dérivées des mesures
 
@@ -142,13 +144,13 @@ Pour chaque équipement, le serveur déduit plusieurs informations, puis affiche
 
 - le constructeur et le modèle ;
 - le **système** : faisceau hertzien ou accès radio ;
-- la **technologie** : FH, mmWave, 2G, 3G, 4G ou 5G.
+- la **technologie** : FH, mmWave, TETRA, 2G, 3G, 4G ou 5G.
 
 **Indices utilisés, du plus fiable au moins fiable :**
 1. le numéro d'entreprise IANA du sysObjectID ;
 2. les signatures constructeur : Huawei, Ericsson, Nokia, ZTE, Samsung, Ceragon, SIAE, Aviat…, y compris leurs noms chinois 华为, 中兴… ;
 3. le type d'élément : BTS, NodeB, eNodeB, gNodeB, RTN, MINI-LINK… ;
-4. la bande de fréquence : 900 MHz pour la 2G, 1800 MHz pour la 4G, 2100 MHz pour la 3G, 3,5 GHz pour la 5G, 6 à 50 GHz pour le FH, 50 à 100 GHz pour le mmWave ;
+4. la bande de fréquence : 380 à 470 MHz pour le TETRA, 900 MHz pour la 2G, 1800 MHz pour la 4G, 2100 MHz pour la 3G, 3,5 GHz pour la 5G, 6 à 50 GHz pour le FH, 50 à 100 GHz pour le mmWave ;
 5. le nom de l'équipement.
 
 **Matériel multi-technologies.** Le matériel de station de base partagé entre générations (BBU, RRU, AAU, Flexi, AirScale…) est classé « accès radio, génération indéterminée ».
@@ -229,6 +231,15 @@ La vue Sécurité se met à jour toutes les 15 s pendant la réception.
 ### Prévision du niveau reçu (Rx)
 
 Pour les faisceaux hertziens, l'agent 1 prévoit le niveau reçu jusqu'à la durée choisie (60 min par défaut) avec un modèle appris ([server/agents/rxForecast.ts](server/agents/rxForecast.ts)).
+
+**Autres systèmes (TETRA, GSM, 3G, 4G, 5G, mmWave).** Le projet ne dispose pas de mesures réelles de ces systèmes pour apprendre un modèle à l'avance. Le modèle est donc appris sur le fichier chargé, un par technologie ([server/agents/rxLocalForecast.ts](server/agents/rxLocalForecast.ts)) :
+- même méthode (régression ridge), avec six grandeurs calculées sur les 6 dernières heures ; le pas de mesure est libre, jusqu'à une mesure par heure ;
+- apprentissage sur les premiers 70 % du temps, vérification sur la fin, puis réapprentissage sur tout pour la prédiction à venir ;
+- pour chaque équipement, la méthode qui se trompe le moins sur cette fin est retenue : le modèle, ou la tendance des 6 dernières heures (utile pour une dégradation continue). Si « le niveau ne change pas » fait aussi bien, rien n'est prédit et la page le dit ;
+- la méthode étant choisie sur la période qui sert aussi à mesurer l'erreur, les erreurs affichées sont un peu optimistes ;
+- il faut assez de données : environ une journée pour une prédiction à 1 h, davantage pour les longues durées.
+
+Cette partie n'a été essayée que sur des **données fictives**. Ses performances sur un vrai réseau GSM ou TETRA restent à mesurer. La vue « Risque de chute » reste propre aux faisceaux hertziens : elle repose sur la pluie, qui n'affaiblit presque pas le signal sous 1 GHz.
 
 **Durée libre.** Le réglage « Prédire à », en haut de toutes les pages, accepte n'importe quelle durée de 1 min à 24 h. Il s'applique à toutes les prédictions : niveau reçu, anomalies, mesures, pannes (arrondi à l'heure, 1 h au moins), superviseur, énergie et rapport. Comme le jeu de données, il est commun à tous les utilisateurs du serveur. Au-delà de 24 h, les données d'août 2022 ne suffisent plus à vérifier le modèle.
 

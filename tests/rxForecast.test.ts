@@ -7,7 +7,8 @@ import { RX_FORECAST } from '../server/agents/rxForecastWeights.js';
 import { buildRxForecast, rxLevelState } from '../server/agents/rxForecastReport.js';
 import { buildFadeRisk, fadeRisk, gather, messageOf, type NetworkLevels } from '../server/agents/fadeRisk.js';
 import { FADE_GNN } from '../server/agents/fadeRiskWeights.js';
-import { parseEquipmentLogContent, runLogTrainingAgent } from '../server/agents/logTrainingAgent.js';
+import { inferTechFromNodeId, parseEquipmentLogContent, runLogTrainingAgent } from '../server/agents/logTrainingAgent.js';
+import { SeededRandom } from '../server/rng.js';
 import { runTheoreticalSimAgent, TECH_PRESETS } from '../server/agents/theoreticalSimAgent.js';
 import { DEFAULT_ANOMALY_THRESHOLDS, runAnomalyDetectionAgent } from '../server/agents/anomalyDetectionAgent.js';
 import { buildMeasurements } from '../server/reports/measurements.js';
@@ -15,7 +16,7 @@ import { buildMeasurements } from '../server/reports/measurements.js';
 const T0 = Date.parse('2026-12-01T00:00:00Z');
 const series = (n: number, rx: (i: number) => number, stepMin = 5): RxSample[] =>
   Array.from({ length: n }, (_, i) => ({ t: T0 + i * stepMin * 60_000, rx: rx(i) }));
-const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
+const near = (a: number, b: number, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} vs ${b}`);
 
 test('Rx features: gap to nominal, recent moves and spread, as in training', () => {
   // 66 levels at -40, then a fade: -42, -44, -46, -48, -50, -52
@@ -258,4 +259,67 @@ test('Signal-drop risk: another operator gets no OpenRainER neighbour, and links
   assert.equal(r.links.length, 0);
   assert.equal(r.without_position, 12);
   assert.equal(r.at, null);
+});
+
+/** 48 h every 15 min; levels wander around their usual value. The last site loses 1.5 dB per hour at the end. */
+function accessNetwork(): string {
+  const rng = new SeededRandom(7);
+  const rows: string[] = [];
+  const sites = [
+    ['BTS-A', 'GSM', 0.9, 0.2], ['BTS-B', 'GSM', 0.9, 0.2], ['BTS-C', 'GSM', 0.9, 0.2],
+    ['TETRA-A', 'TETRA', 0.39, 0.0288], ['TETRA-B', 'TETRA', 0.39, 0.0288], ['TETRA-C', 'TETRA', 0.39, 0.0288],
+  ] as const;
+  for (const [id, tech, ghz, cap] of sites) {
+    let slow = 0;
+    for (let i = 0; i < 192; i++) {
+      slow = 0.94 * slow + rng.normal(0, 0.4);
+      const fall = id === 'TETRA-C' ? Math.max(0, i - 144) * 0.375 : 0;
+      rows.push(`${new Date(T0 + i * 900_000).toISOString()},${id},${tech},44,${(-78 + slow + rng.normal(0, 0.7) - fall).toFixed(1)},${(cap * 0.4).toFixed(5)},${cap},${ghz}`);
+    }
+  }
+  return ['timestamp,node_id,tech_type,tx_power_dbm,rx_power_dbm,throughput_mbps,capacity_mbps,frequency_ghz', ...rows].join('\n');
+}
+
+test('TETRA is recognised as a radio system, and kbit/s are kept', () => {
+  const { entries } = parseEquipmentLogContent(accessNetwork(), 'x.csv');
+  const e = entries.find((x) => x.node_id === 'TETRA-A')!;
+  assert.deepEqual([e.tech_type, e.capacity_mbps, e.throughput_mbps], ['tetra_400', 0.0288, 0.01152]);
+  assert.equal(inferTechFromNodeId('TBS-HMD-01'), 'tetra_400');
+  assert.equal(inferTechFromNodeId('BTS-HMD-01'), 'gsm_900');
+  const link = runTheoreticalSimAgent(TECH_PRESETS.tetra_400).active_simulation;
+  assert.ok(link.fade_margin_db > 0 && link.effective_capacity_mbps > 0.02 && link.effective_capacity_mbps < 0.036);
+});
+
+test('GSM and TETRA levels are predicted by a model learnt on the loaded data', () => {
+  const { entries } = parseEquipmentLogContent(accessNetwork(), 'x.csv');
+  const r = buildRxForecast('x', entries, 60);
+  assert.deepEqual(r.systems.map((s) => [s.tech, s.learnt_on, s.equipment]).sort(), [['gsm_900', 'charge', 3], ['tetra_400', 'charge', 3]]);
+  for (const s of r.systems) assert.ok(s.loaded!.rmse_model_db < s.loaded!.rmse_persistence_db, s.tech);
+  assert.equal(r.links.length, 6, JSON.stringify(r.without_forecast));
+  for (const l of r.links) assert.ok(l.rmse_model_db! < l.rmse_persistence_db!, l.node_id);
+
+  // A steady fall goes on; it does not take the model away from the healthy sites
+  const falling = r.links.find((l) => l.node_id === 'TETRA-C')!;
+  assert.equal(falling.method, 'tendance');
+  near(falling.steps.at(-1)!.rx_dbm - falling.measured_dbm, -1.5, 0.4);
+  assert.equal(r.links.find((l) => l.node_id === 'TETRA-A')!.method, 'modele');
+
+  // Same value on every screen
+  const a1 = runLogTrainingAgent({ entries, detectedFormat: 'csv', horizonMinutes: 60 });
+  for (const l of r.links) {
+    const n = a1.nodes.find((x) => x.node_id === l.node_id)!;
+    near(n.predicted_rx_dbm.at(-1)!, l.steps.at(-1)!.rx_dbm, 0.011);
+    assert.equal(n.rx_forecast_basis, l.method);
+  }
+
+  // Checked forecasts are made after everything the checked model learnt from
+  const detail = buildRxForecast('x', entries, 60, 'BTS-A').detail!;
+  assert.equal(detail.node_id, 'BTS-A');
+  assert.ok(detail.replay.length >= 12 && detail.forecast.length > 0);
+  assert.ok(Date.parse(detail.replay[0].t) - 3_600_000 >= T0 + 0.7 * 40 * 3_600_000);
+
+  // Too short to learn and check: no value, and the reason
+  const short = buildRxForecast('x', entries.filter((e) => Date.parse(e.timestamp) < T0 + 8 * 3_600_000), 60);
+  assert.equal(short.links.length, 0);
+  assert.ok(short.without_forecast.every((w) => /trop courtes/.test(w.reason)));
 });

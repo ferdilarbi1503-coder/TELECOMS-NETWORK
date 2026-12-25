@@ -17,6 +17,7 @@ import { rxFloorDbm } from './theoreticalSimAgent.js';
 import { MEASUREMENT_ALIASES, isMetricColumn, isNodeColumn, normalizeColumnKey } from '../../shared/columns.js';
 import { clampHorizon, formatHorizon } from '../../shared/horizon.js';
 import { checkRxModel, inTrainedBand, predictRxChange, rxFeatures, rxHorizon, rxModelAccepted, rxSamples, usualValue } from './rxForecast.js';
+import { learnLocalByTech, localMethod, predictLocalRx } from './rxLocalForecast.js';
 import { RX_FORECAST } from './rxForecastWeights.js';
 
 /** Operating thresholds checked on each equipment's latest measurement. */
@@ -153,6 +154,7 @@ export function parseValueWithUnit(raw: unknown, kind: MetricKind = 'plain'): Pa
 function normalizeTech(raw: unknown): TechPresetId | undefined {
   const s = String(raw ?? '').toLowerCase();
   if (s.includes('mmw') || s.includes('60g') || /\be-?band\b/.test(s)) return 'mmwave_60ghz';
+  if (/tetra(?!pol)/.test(s)) return 'tetra_400';
   if (s.includes('5g') || /\bnr\b/.test(s) || s.includes('gnb') || s.includes('gnodeb')) return 'nr_5g_3500';
   if (s.includes('4g') || s.includes('lte') || s.includes('enodeb') || s.includes('enb')) return 'lte_1800';
   if (s.includes('3g') || s.includes('umts') || s.includes('wcdma') || s.includes('nodeb')) return 'umts_2100';
@@ -161,12 +163,16 @@ function normalizeTech(raw: unknown): TechPresetId | undefined {
   return undefined;
 }
 
+/** Narrowband systems (GSM, TETRA) carry kbit/s: two decimals of Mbps would erase them. */
+const rateDigits = (capacityMbps: number) => (capacityMbps < 10 ? 5 : 2);
+
 /** A recent slope says little hours ahead: past 1 h it weighs less and less. */
 const trendMinutes = (minutes: number) => (minutes <= 60 ? minutes : 60 * (1 + Math.log(minutes / 60)));
 
 export function inferTechFromNodeId(nodeId: string): TechPresetId {
   const s = nodeId.toUpperCase();
   if (s.includes('MMW') || s.includes('60G') || /(^|[^A-Z])E-?BAND/.test(s)) return 'mmwave_60ghz';
+  if (/TETRA(?!POL)|(^|[^A-Z])TBS([^A-Z]|$)/.test(s)) return 'tetra_400';
   if (s.includes('GNB') || s.includes('GNODEB') || s.includes('5G') || /(^|[^A-Z])NR([^A-Z]|$)/.test(s)) return 'nr_5g_3500';
   if (s.includes('ENB') || s.includes('LTE') || s.includes('4G')) return 'lte_1800';
   if (s.includes('NODEB') || s.includes('UMTS') || s.includes('3G')) return 'umts_2100';
@@ -204,6 +210,7 @@ export function pickField(obj: Record<string, unknown>, aliases: readonly string
 const A: Record<keyof typeof MEASUREMENT_ALIASES, readonly string[]> = MEASUREMENT_ALIASES;
 
 function defaultNominalForTech(tech: TechPresetId) {
+  if (tech === 'tetra_400') return { tx: 44, rx: -80, cap: 0.0288 };
   if (tech === 'gsm_900') return { tx: 43, rx: -75, cap: 1 };
   if (tech === 'umts_2100') return { tx: 43, rx: -80, cap: 42 };
   if (tech === 'lte_1800') return { tx: 46, rx: -80, cap: 150 };
@@ -360,16 +367,16 @@ export function mapRawObjectToEntry(obj: Record<string, unknown>, idx: number): 
   const latency = clip(latVal ?? 8, 0.1, 5000);
   const jitter = clip(jitterVal ?? latency * 0.15, 0, 500);
   const temp = clip(tempVal ?? 45, -40, 125);
-  const cpu = clip(normalizedCpu ?? finalThroughput / Math.max(capacity, 1), 0, 1);
+  const cpu = clip(normalizedCpu ?? finalThroughput / Math.max(capacity, 1e-6), 0, 1);
 
   return {
     timestamp: ts,
     node_id: nodeId,
     tech_type: tech,
-    tx_rate_mbps: Number(txRate.toFixed(2)),
-    rx_rate_mbps: Number(rxRate.toFixed(2)),
-    throughput_mbps: Number(finalThroughput.toFixed(2)),
-    capacity_mbps: Number(Math.max(10, capacity).toFixed(2)),
+    tx_rate_mbps: Number(txRate.toFixed(rateDigits(capacity))),
+    rx_rate_mbps: Number(rxRate.toFixed(rateDigits(capacity))),
+    throughput_mbps: Number(finalThroughput.toFixed(rateDigits(capacity))),
+    capacity_mbps: Number(Math.max(0.001, capacity).toFixed(rateDigits(capacity))),
     tx_power_dbm: Number(txPower.toFixed(2)),
     rx_power_dbm: Number(rxPower.toFixed(2)),
     snr_db: Number(snr.toFixed(2)),
@@ -381,7 +388,7 @@ export function mapRawObjectToEntry(obj: Record<string, unknown>, idx: number): 
     cpu_usage: Number(cpu.toFixed(3)),
     distance_km: distParsed ? Number(Math.max(0.01, distParsed.value).toFixed(3)) : undefined,
     frequency_ghz: freqParsed ? Number(Math.max(0.1, freqParsed.value).toFixed(4)) : undefined,
-    bandwidth_mhz: bwParsed ? Number(Math.max(0.1, bwParsed.value).toFixed(3)) : undefined,
+    bandwidth_mhz: bwParsed ? Number(Math.max(0.001, bwParsed.value).toFixed(3)) : undefined,
     modulation: modRaw !== undefined ? normalizeModulation(modRaw) : undefined,
     ...coordinates(obj),
     missing_fields: missingFields,
@@ -417,7 +424,7 @@ function parseSyslogLine(line: string, idx: number): EquipmentLogEntry | null {
   if (!kv.node_id && !kv.node && !kv.host && !kv.equipment) {
     const cleaned = remainder.replace(/\b[a-zA-Z_][a-zA-Z0-9_]*\s*[=:]\s*\S+/g, ' ');
     const nodeMatch = cleaned.match(
-      /\b((?:FH|MW|GNB|ENB|NODEB|BTS|MMW|RTR|SW|BS|LTE|UMTS|GSM|NR|NODE|SITE|LINK|CELL)[-_][A-Z0-9]+(?:[-_][A-Z0-9]+)*|NODE_\d+)\b/i
+      /\b((?:FH|MW|GNB|ENB|NODEB|BTS|TETRA|TBS|MMW|RTR|SW|BS|LTE|UMTS|GSM|NR|NODE|SITE|LINK|CELL)[-_][A-Z0-9]+(?:[-_][A-Z0-9]+)*|NODE_\d+)\b/i
     ) ?? cleaned.match(/\b([A-Z]{2,6}-\d{2,}[A-Z0-9-]*|[A-Z]{2,6}-[A-Z]{2,}-\d+)\b/);
     if (nodeMatch) kv.node_id = nodeMatch[1];
   }
@@ -491,6 +498,7 @@ export function detectLogOrigin(
   const techLabels: string[] = [];
   if (techs.has('microwave_18ghz')) techLabels.push('FH');
   if (techs.has('mmwave_60ghz')) techLabels.push('mmWave');
+  if (techs.has('tetra_400')) techLabels.push('TETRA');
   if (techs.has('gsm_900')) techLabels.push('2G GSM');
   if (techs.has('umts_2100')) techLabels.push('3G UMTS');
   if (techs.has('lte_1800')) techLabels.push('4G LTE');
@@ -1115,7 +1123,7 @@ export function runLogTrainingAgent(options: {
     for (let i = 1; i < rows.length; i++) {
       const prev = rows[i - 1];
       const curr = rows[i];
-      const cap = Math.max(prev.capacity_mbps, 1);
+      const cap = Math.max(prev.capacity_mbps, 1e-6);
       totalTransitions++;
       if (isMeasured(prev, 'throughput_mbps') && isMeasured(curr, 'throughput_mbps')) {
         allSamples.push({
@@ -1200,7 +1208,7 @@ export function runLogTrainingAgent(options: {
     }
     if (isMeasured(latest, 'throughput_mbps')) {
       checked = true;
-      const load = latest.throughput_mbps / Math.max(latest.capacity_mbps, 1);
+      const load = latest.throughput_mbps / Math.max(latest.capacity_mbps, 1e-6);
       if (load > LOAD_MAX) breaches.push(`Charge ${(load * 100).toFixed(0)} % > ${LOAD_MAX * 100} %`);
     }
     breachesByNode.set(nid, { checked, breaches });
@@ -1255,6 +1263,15 @@ export function runLogTrainingAgent(options: {
   const rxFeaturesByNode = new Map(
     rxScore ? rxLinks.filter((l) => rxModelAccepted(rxCheck, l.trainedBand)).map((l) => [l.nid, l.features]) : []
   );
+  // The other systems learn on the loaded data, one model per technology
+  const rxLocal = learnLocalByTech(
+    [...byNode.entries()].map(([id, rows]) => ({ id, tech: rows[rows.length - 1].tech_type ?? inferTechFromNodeId(id), samples: rxSamples(rows) })),
+    horizonMinutes
+  );
+  const rxLocalOf = (nid: string, tech: TechPresetId) => {
+    const model = rxLocal.get(tech);
+    return model && predictLocalRx(model, nid, horizonMinutes) ? model : null;
+  };
   const rxForecast: Agent1Result['training']['rx_forecast'] =
     rxScore && rxFeaturesByNode.size > 0
       ? {
@@ -1287,7 +1304,7 @@ export function runLogTrainingAgent(options: {
   const nodeForecasts: NodeForecastSeries[] = nodeIds.map((nid) => {
     const rows = byNode.get(nid)!;
     const latest = rows[rows.length - 1];
-    const cap = Math.max(latest.capacity_mbps, 1);
+    const cap = Math.max(latest.capacity_mbps, 1e-6);
     const tech = latest.tech_type ?? inferTechFromNodeId(nid);
 
     const missingCrit = Array.from(
@@ -1343,12 +1360,13 @@ export function runLogTrainingAgent(options: {
     const predLat: number[] = [];
 
     const rxModel = rxFeaturesByNode.get(nid);
+    const rxLocalModel = rxLocalOf(nid, tech);
     let curThrNorm = latest.throughput_mbps / cap;
     let curRx = latest.rx_power_dbm;
     let curSnr = latest.snr_db;
     let curLat = latest.latency_ms;
     const sigmaMbps = trainedModel
-      ? Math.max(trainedModel.rmse * avgCap, cap * 0.025)
+      ? Math.max(trainedModel.rmse * cap, cap * 0.025)
       : cap * 0.12;
 
     for (let k = 0; k < numSteps; k++) {
@@ -1377,15 +1395,17 @@ export function runLogTrainingAgent(options: {
       }
 
       curThrNorm = blendedMbps / cap;
-      const rxChange = rxModel ? predictRxChange(rxModel, minsAhead) : null;
+      const rxChange = rxModel
+        ? predictRxChange(rxModel, minsAhead)
+        : rxLocalModel && (predictLocalRx(rxLocalModel, nid, minsAhead)?.change ?? null);
       curRx = clip(latest.rx_power_dbm + (rxChange ?? rxSlopePerMin * trendMin), -115, 25);
       curSnr = clip(latest.snr_db + snrSlopePerMin * trendMin, -5, 50);
       curLat = clip(latest.latency_ms + latSlopePerMin * trendMin, 0.5, 500);
 
       const band = 1.96 * sigmaMbps * Math.sqrt(1 + k * 0.14);
-      predThr.push(Number(blendedMbps.toFixed(2)));
-      ciLow.push(Number(Math.max(0, blendedMbps - band).toFixed(2)));
-      ciHigh.push(Number(Math.min(cap * 1.2, blendedMbps + band).toFixed(2)));
+      predThr.push(Number(blendedMbps.toFixed(rateDigits(cap))));
+      ciLow.push(Number(Math.max(0, blendedMbps - band).toFixed(rateDigits(cap))));
+      ciHigh.push(Number(Math.min(cap * 1.2, blendedMbps + band).toFixed(rateDigits(cap))));
       predRx.push(Number(curRx.toFixed(2)));
       predSnr.push(Number(curSnr.toFixed(2)));
       predLat.push(Number(curLat.toFixed(2)));
@@ -1399,7 +1419,7 @@ export function runLogTrainingAgent(options: {
         if (m <= 360) ttc = Math.round(m);
       }
       const utilNow = latest.throughput_mbps / cap;
-      if (utilNow < 0.92 && thrSlopePerMin > 0.05) {
+      if (utilNow < 0.92 && thrSlopePerMin > Math.min(0.05, cap * 1e-4)) {
         const m = (0.92 * cap - latest.throughput_mbps) / thrSlopePerMin;
         if (m <= 360 && (ttc === null || m < ttc)) ttc = Math.round(m);
       }
@@ -1410,9 +1430,9 @@ export function runLogTrainingAgent(options: {
       timestamp: latest.timestamp,
       node_id: nid,
       tech_type: tech,
-      tx_rate_mbps: Number(meanField(tail, (r) => r.tx_rate_mbps).toFixed(2)),
-      rx_rate_mbps: Number(meanField(tail, (r) => r.rx_rate_mbps).toFixed(2)),
-      throughput_mbps: Number(meanField(tail, (r) => r.throughput_mbps).toFixed(2)),
+      tx_rate_mbps: Number(meanField(tail, (r) => r.tx_rate_mbps).toFixed(rateDigits(cap))),
+      rx_rate_mbps: Number(meanField(tail, (r) => r.rx_rate_mbps).toFixed(rateDigits(cap))),
+      throughput_mbps: Number(meanField(tail, (r) => r.throughput_mbps).toFixed(rateDigits(cap))),
       capacity_mbps: cap,
       tx_power_dbm: Number(meanField(tail, (r) => r.tx_power_dbm).toFixed(2)),
       rx_power_dbm: Number(meanField(tail, (r) => r.rx_power_dbm).toFixed(2)),
@@ -1452,7 +1472,7 @@ export function runLogTrainingAgent(options: {
       throughput_ci_low: ciLow,
       throughput_ci_high: ciHigh,
       predicted_rx_dbm: predRx,
-      rx_forecast_basis: rxModel ? 'modele' : 'tendance',
+      rx_forecast_basis: rxModel || (rxLocalModel && localMethod(rxLocalModel, nid) === 'modele') ? 'modele' : 'tendance',
       predicted_snr_db: predSnr,
       predicted_latency_ms: predLat,
       latest_entry: latest,
@@ -1465,7 +1485,7 @@ export function runLogTrainingAgent(options: {
         latency_ms: usualOf('latency_ms'),
       },
       mean_entry: meanEntry,
-      throughput_trend_mbps_per_h: Number((thrSlopePerMin * 60).toFixed(2)),
+      throughput_trend_mbps_per_h: Number((thrSlopePerMin * 60).toFixed(rateDigits(cap))),
       rx_drift_db_per_h: Number((rxSlopePerMin * 60).toFixed(2)),
       snr_drift_db_per_h: Number((snrSlopePerMin * 60).toFixed(2)),
       thresholds_checked: breachesByNode.get(nid)?.checked ?? false,
@@ -1516,6 +1536,7 @@ export function runLogTrainingAgent(options: {
       val_samples: valSamples.length,
       epochs: trainedModel?.history ?? [],
       rmse_mbps: trainedModel ? Number((trainedModel.rmse * avgCap).toFixed(2)) : null,
+      rmse_capacity_pct: trainedModel ? Number((trainedModel.rmse * 100).toFixed(1)) : null,
       mae_mbps: trainedModel ? Number((trainedModel.mae * avgCap).toFixed(2)) : null,
       mape_pct: trainedModel && trainedModel.mape !== null ? Number(clip(trainedModel.mape, 0, 200).toFixed(2)) : null,
       r2_score: trainedModel && trainedModel.r2 !== null ? Number(trainedModel.r2.toFixed(3)) : null,

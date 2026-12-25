@@ -29,7 +29,7 @@ function area(points: { t: number; low: number; high: number }[], x: (t: number)
 }
 
 /** Measured level, the values predicted for the same times, then the forecast from now on. */
-export function ForecastChart({ detail, horizon }: { detail: Detail; horizon: number }) {
+export function ForecastChart({ detail, horizon, local = false }: { detail: Detail; horizon: number; /** Method learnt on the loaded data. */ local?: boolean }) {
   const [hover, setHover] = useState<number | null>(null);
   const svg = useRef<SVGSVGElement>(null);
 
@@ -38,6 +38,10 @@ export function ForecastChart({ detail, horizon }: { detail: Detail; horizon: nu
   const now = measured[measured.length - 1];
   const future = detail.forecast.map((f) => ({ t: Date.parse(f.t), v: f.rx_dbm, low: f.low_dbm, high: f.high_dbm }));
   const fan = [{ t: now.t, v: now.v, low: now.v, high: now.v }, ...future];
+
+  // Break the line where measurements are missing, whatever their usual interval
+  const gaps = measured.slice(1).map((m, i) => m.t - measured[i].t).sort((a, b) => a - b);
+  const maxGap = Math.max(11 * 60_000, (gaps[gaps.length >> 1] ?? 0) * 2.2);
 
   const t0 = measured[0].t;
   const t1 = fan[fan.length - 1].t;
@@ -79,7 +83,7 @@ export function ForecastChart({ detail, horizon }: { detail: Detail; horizon: nu
           <span className="w-4 h-0.5" style={{ background: MEASURED }} aria-hidden /> Mesuré
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-4 h-0.5" style={{ background: PREDICTED }} aria-hidden /> Prédit par le modèle {formatHorizon(horizon)} avant, puis prévision à venir
+          <span className="w-4 h-0.5" style={{ background: PREDICTED }} aria-hidden /> Prédit {local ? '' : 'par le modèle '}{formatHorizon(horizon)} avant, puis prévision à venir
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="w-4 h-2.5 rounded-sm" style={{ background: PREDICTED, opacity: 0.18 }} aria-hidden /> Marge d’erreur (visée : 80 % des cas)
@@ -111,8 +115,8 @@ export function ForecastChart({ detail, horizon }: { detail: Detail; horizon: nu
           ))}
           <path d={area(replay, x, y)} fill={PREDICTED} opacity={0.14} />
           <path d={area(fan, x, y)} fill={PREDICTED} opacity={0.2} />
-          <path d={path(measured.map((m) => [m.t, m.v]), 11 * 60_000, x, y)} fill="none" stroke={MEASURED} strokeWidth="2" strokeLinejoin="round" />
-          <path d={path(replay.map((p) => [p.t, p.v]), 11 * 60_000, x, y)} fill="none" stroke={PREDICTED} strokeWidth="2" strokeLinejoin="round" />
+          <path d={path(measured.map((m) => [m.t, m.v]), maxGap, x, y)} fill="none" stroke={MEASURED} strokeWidth="2" strokeLinejoin="round" />
+          <path d={path(replay.map((p) => [p.t, p.v]), maxGap, x, y)} fill="none" stroke={PREDICTED} strokeWidth="2" strokeLinejoin="round" />
           <path d={path(fan.map((p) => [p.t, p.v]), Infinity, x, y)} fill="none" stroke={PREDICTED} strokeWidth="2.5" strokeLinejoin="round" />
           <line x1={x(now.t)} x2={x(now.t)} y1={PAD.t} y2={H - PAD.b} stroke="#64748b" strokeDasharray="4 3" />
           <text x={x(now.t) - 6} y={PAD.t - 6} textAnchor="end" className="fill-slate-600 text-[11px]">
@@ -142,7 +146,7 @@ export function ForecastChart({ detail, horizon }: { detail: Detail; horizon: nu
                 <div>Marge : <span className="font-mono">{dbm(hPredicted.low)} à {dbm(hPredicted.high)}</span></div>
               </>
             ) : (
-              <div className="text-slate-500">pas encore de prévision (6 h de mesures requises)</div>
+              <div className="text-slate-500">{local ? 'période d’apprentissage : pas de prévision à vérifier' : 'pas encore de prévision (6 h de mesures requises)'}</div>
             )}
           </div>
         )}

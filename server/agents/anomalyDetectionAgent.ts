@@ -136,7 +136,7 @@ export function runAnomalyDetectionAgent(
       rx_power_dbm: ref('rx_power_dbm', theo.theoretical_rx_dbm),
       tx_power_dbm: ref('tx_power_dbm', theo.expected_tx_dbm),
       snr_db: ref('snr_db', theo.theoretical_snr_db),
-      throughput_mbps: ref('throughput_mbps', Number(Math.min(theo.effective_capacity_mbps, m.capacity_mbps).toFixed(1))),
+      throughput_mbps: ref('throughput_mbps', Number(Math.min(theo.effective_capacity_mbps, m.capacity_mbps).toFixed(m.capacity_mbps < 10 ? 5 : 1))),
       ber: ref('ber', theo.theoretical_ber),
       latency_ms: ref('latency_ms', theo.theoretical_latency_ms),
     };
@@ -212,14 +212,14 @@ export function runAnomalyDetectionAgent(
 
     // 4. Throughput: judged on the load; the gap to the reference is shown only
     const thrMissing = missing.has('throughput_mbps');
-    const util = m.throughput_mbps / Math.max(m.capacity_mbps, 1);
+    const util = m.throughput_mbps / Math.max(m.capacity_mbps, 1e-6);
     const thrDelta = minus(m.throughput_mbps, refs.throughput_mbps);
-    const thrGapPct = (thrDelta / Math.max(refs.throughput_mbps ?? 1, 1)) * 100;
+    const thrGapPct = (thrDelta / Math.max(refs.throughput_mbps ?? 1, 1e-6)) * 100;
     const thrStatus: HealthLevel = thrMissing
       ? 'normal'
-      : util >= th.util_critique || pThr / Math.max(m.capacity_mbps, 1) >= Math.min(0.98, th.util_critique + 0.03)
+      : util >= th.util_critique || pThr / Math.max(m.capacity_mbps, 1e-6) >= Math.min(0.98, th.util_critique + 0.03)
         ? 'critique'
-        : util >= th.util_risk || pThr / Math.max(m.capacity_mbps, 1) >= Math.min(0.95, th.util_risk + 0.07)
+        : util >= th.util_risk || pThr / Math.max(m.capacity_mbps, 1e-6) >= Math.min(0.95, th.util_risk + 0.07)
           ? 'risk'
           : 'normal';
 
@@ -237,9 +237,11 @@ export function runAnomalyDetectionAgent(
     const latMissing = missing.has('latency_ms');
     const latDelta = minus(m.latency_ms, refs.latency_ms);
     const latRatio = refs.latency_ms === null ? 1 : m.latency_ms / Math.max(refs.latency_ms, 0.5);
-    // Where the expected latency already exceeds the risk threshold (2G data: ~100 ms),
+    // Where the expected latency already exceeds the risk threshold (2G and TETRA data: 100 ms and more),
     // the absolute thresholds apply to the excess over it
-    const latBase = theo.theoretical_latency_ms >= th.latency_risk_ms ? theo.theoretical_latency_ms : 0;
+    const narrowband = node.tech_type === 'gsm_900' || node.tech_type === 'tetra_400';
+    const latExpected = Math.max(theo.theoretical_latency_ms, narrowband ? (refs.latency_ms ?? 0) : 0);
+    const latBase = latExpected >= th.latency_risk_ms ? latExpected : 0;
     const latStatus: HealthLevel = latMissing
       ? 'normal'
       : m.latency_ms - latBase >= th.latency_critique_ms || (latDelta >= 15 && latRatio >= 3.0)
@@ -314,7 +316,7 @@ export function runAnomalyDetectionAgent(
         reference: refs.throughput_mbps,
         reference_basis: basis,
         measured_origin: originFor('throughput_mbps'),
-        delta: Number(thrDelta.toFixed(1)),
+        delta: Number(thrDelta.toFixed(m.capacity_mbps < 10 ? 5 : 1)),
         delta_pct: Number(thrGapPct.toFixed(1)),
         unit: 'Mbps',
         status: thrStatus,

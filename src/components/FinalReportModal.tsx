@@ -693,7 +693,7 @@ export function FinalReportModal({
             <div>
               <div className="text-slate-500">Simulation théorique</div>
               <div className="text-base font-mono font-semibold text-slate-900 mt-0.5">
-                {sim.shannon_capacity_mbps.toFixed(0)} Mbps
+                {sim.shannon_capacity_mbps.toFixed(sim.shannon_capacity_mbps < 1 ? 3 : 0).replace('.', ',')} Mbps
               </div>
               <div className="text-[11px] text-slate-500">
                 Rx {sim.theoretical_rx_dbm.toFixed(1)} dBm · SNR {sim.theoretical_snr_db.toFixed(1)} dB

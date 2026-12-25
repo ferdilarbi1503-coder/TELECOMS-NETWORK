@@ -5,6 +5,7 @@ import type { Agent1Result, RxForecastResponse, RxLevelState } from '../../share
 import { ThroughputForecast } from './ThroughputForecast';
 import { ForecastChart, dayHhmm, dbm } from './ForecastChart';
 import { errorText } from '../utils/errors';
+import { TECH_LABELS } from '../utils/labels';
 
 const db = (v: number) => v.toFixed(2).replace('.', ',');
 const signed = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1).replace('.', ',')}`;
@@ -63,8 +64,9 @@ export function ForecastView({ refreshKey, agent1, initialNode }: { refreshKey: 
 
   const { links, detail } = data;
   const hi = data.horizons_min.indexOf(data.horizon_min);
-  const score = data.scores[hi];
-  const loaded = score.loaded;
+  const loaded = data.overall;
+  const fh = data.systems.find((s) => s.tech === 'microwave_18ghz');
+  const fhOnly = data.systems.every((s) => s === fh);
   const below = links.filter((l) => l.state_forecast && l.state_forecast !== 'normal');
   const shown = detail && links.find((l) => l.node_id === detail.node_id);
   const hz = formatHorizon(data.horizon_min);
@@ -78,7 +80,9 @@ export function ForecastView({ refreshKey, agent1, initialNode }: { refreshKey: 
             Prédiction du niveau reçu (Rx)
           </h1>
           <p className="text-slate-600">
-            Valeurs prédites par un modèle appris sur {data.model.links} faisceaux hertziens réels, comparées à ce qui a été mesuré ensuite.
+            {fhOnly
+              ? `Valeurs prédites par un modèle appris sur ${data.model.links} faisceaux hertziens réels, comparées à ce qui a été mesuré ensuite.`
+              : 'Un modèle par système radio. Ses prédictions passées sont comparées à ce qui a été mesuré ensuite.'}
           </p>
         </div>
         <div className="text-right text-slate-600">
@@ -88,7 +92,7 @@ export function ForecastView({ refreshKey, agent1, initialNode }: { refreshKey: 
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <Tile label="Liaisons prédites" value={links.length} sub={links[0] ? `dernière mesure : ${dayHhmm(links[0].measured_at)} UTC` : 'aucune sur ces données'} />
+        <Tile label={fhOnly ? 'Liaisons prédites' : 'Équipements prédits'} value={links.length} sub={links[0] ? `dernière mesure : ${dayHhmm(links[0].measured_at)} UTC` : 'aucune sur ces données'} />
         <Tile label={`Baisse ou coupure prévue à +${hz}`} value={links.length ? below.length : '—'} sub={`au moins ${Math.abs(data.limits.risk_db)} dB sous le niveau habituel, ou coupure`} />
         <Tile
           label={`Erreur du modèle à +${hz}`}
@@ -108,6 +112,43 @@ export function ForecastView({ refreshKey, agent1, initialNode }: { refreshKey: 
         </div>
       ))}
 
+      {!fhOnly && (
+        <section className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
+          <h2 className="text-sm font-semibold text-slate-900">Prédiction par système radio à +{hz}</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full text-right">
+              <thead className="text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th className="py-1.5 pr-3 font-medium text-left">Système</th>
+                  <th className="py-1.5 px-3 font-medium">Équipements prédits</th>
+                  <th className="py-1.5 px-3 font-medium text-left">Modèle appris sur</th>
+                  <th className="py-1.5 px-3 font-medium">Erreur du modèle</th>
+                  <th className="py-1.5 px-3 font-medium">Erreur sans modèle</th>
+                  <th className="py-1.5 px-3 font-medium">Mesures dans la marge</th>
+                  <th className="py-1.5 pl-3 font-medium">Prédictions vérifiées</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.systems.map((s) => (
+                  <tr key={s.tech} className="border-b border-slate-100">
+                    <td className="py-1.5 pr-3 text-left text-slate-900">{TECH_LABELS[s.tech]}</td>
+                    <td className="py-1.5 px-3 font-mono">{s.predicted} sur {s.equipment}</td>
+                    <td className="py-1.5 px-3 text-left">{s.learnt_on === 'reel' ? `${data.model.links} liaisons réelles` : 'les données chargées'}</td>
+                    <td className="py-1.5 px-3 font-mono text-slate-900">{s.loaded ? `${db(s.loaded.rmse_model_db)} dB` : '—'}</td>
+                    <td className="py-1.5 px-3 font-mono">{s.loaded ? `${db(s.loaded.rmse_persistence_db)} dB` : '—'}</td>
+                    <td className="py-1.5 px-3 font-mono">{s.loaded ? `${s.loaded.coverage_pct} %` : '—'}</td>
+                    <td className="py-1.5 pl-3 font-mono">{s.loaded ? s.loaded.n.toLocaleString('fr-FR') : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-slate-600">
+            « Les données chargées » : le modèle apprend sur les premiers 70 % du fichier et il est vérifié sur la fin, qu’il n’a pas vue. La méthode est choisie pour chaque équipement sur cette fin : le modèle, ou la tendance des 6 dernières heures si elle se trompe moins (dégradation continue). Aucune n’est retenue si « le niveau ne change pas » fait aussi bien. Ce choix rend les erreurs affichées un peu optimistes.
+          </p>
+        </section>
+      )}
+
       {detail && shown && (
         <section className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -118,7 +159,7 @@ export function ForecastView({ refreshKey, agent1, initialNode }: { refreshKey: 
             <div className="flex flex-wrap items-baseline gap-4 text-slate-600">
               {shown.rmse_model_db !== null && shown.rmse_persistence_db !== null && (
                 <span>
-                  Erreur sur cette liaison : <span className="font-mono text-slate-900">{db(shown.rmse_model_db)} dB</span>, {db(shown.rmse_persistence_db)} dB sans modèle
+                  Erreur sur {shown.tech === 'microwave_18ghz' ? 'cette liaison' : 'cet équipement'} : <span className="font-mono text-slate-900">{db(shown.rmse_model_db)} dB</span>, {db(shown.rmse_persistence_db)} dB sans modèle
                 </span>
               )}
               <button type="button" onClick={() => setAsTable((v) => !v)} className="text-blue-700 hover:underline cursor-pointer">
@@ -161,7 +202,7 @@ export function ForecastView({ refreshKey, agent1, initialNode }: { refreshKey: 
               </table>
             </div>
           ) : (
-            <ForecastChart detail={detail} horizon={data.horizon_min} />
+            <ForecastChart detail={detail} horizon={data.horizon_min} local={shown.tech !== 'microwave_18ghz'} />
           )}
         </section>
       )}
@@ -169,13 +210,15 @@ export function ForecastView({ refreshKey, agent1, initialNode }: { refreshKey: 
       {links.length > 0 && (
         <section className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
           <h2 className="text-sm font-semibold text-slate-900">
-            Valeurs prédites par liaison <span className="font-normal text-slate-500">(dBm ; cliquez sur une ligne pour voir sa courbe)</span>
+            Valeurs prédites par {fhOnly ? 'liaison' : 'équipement'} <span className="font-normal text-slate-500">(dBm ; cliquez sur une ligne pour voir sa courbe)</span>
           </h2>
           <div className="overflow-x-auto">
             <table className="w-full text-right">
               <thead className="text-slate-500 border-b border-slate-200">
                 <tr>
-                  <th className="py-2 pr-3 font-medium text-left">Liaison</th>
+                  <th className="py-2 pr-3 font-medium text-left">{fhOnly ? 'Liaison' : 'Équipement'}</th>
+                  {!fhOnly && <th className="py-2 pr-3 font-medium text-left">Système</th>}
+                  {!fhOnly && <th className="py-2 pr-3 font-medium text-left">Méthode</th>}
                   <th className="py-2 pr-3 font-medium" title="Médiane des 24 dernières heures">Habituel</th>
                   <th className="py-2 pr-3 font-medium">Mesuré</th>
                   {data.horizons_min.map((m, i) => (
@@ -202,6 +245,8 @@ export function ForecastView({ refreshKey, agent1, initialNode }: { refreshKey: 
                           {l.node_id}
                         </button>
                       </td>
+                      {!fhOnly && <td className="py-2 pr-3 text-left whitespace-nowrap">{TECH_LABELS[l.tech]}</td>}
+                      {!fhOnly && <td className="py-2 pr-3 text-left">{l.method === 'modele' ? 'Modèle' : 'Tendance'}</td>}
                       <td className="py-2 pr-3 font-mono text-slate-500">{dbm(l.reference_dbm)}</td>
                       <td className="py-2 pr-3 font-mono text-slate-900">{dbm(l.measured_dbm)}</td>
                       {l.steps.map((s, i) => (
@@ -231,8 +276,8 @@ export function ForecastView({ refreshKey, agent1, initialNode }: { refreshKey: 
       <ThroughputForecast agent1={agent1} />
 
       <section className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
-        <h2 className="text-sm font-semibold text-slate-900">Fiabilité du modèle selon la durée</h2>
-        <div className="overflow-x-auto">
+        <h2 className="text-sm font-semibold text-slate-900">{fh ? `Fiabilité du modèle${fhOnly ? '' : ' des faisceaux hertziens'} selon la durée` : 'Lire ces résultats'}</h2>
+        <div className="overflow-x-auto" hidden={!fh}>
           <table className="w-full text-right">
             <thead className="text-slate-500 border-b border-slate-200">
               <tr>
@@ -274,8 +319,9 @@ export function ForecastView({ refreshKey, agent1, initialNode }: { refreshKey: 
             {loaded && loaded.coverage_pct < 75 && ` Sur les données chargées, elle contient ${loaded.coverage_pct} % des mesures à +${hz} : elle reste trop étroite au début d’une tempête.`}
             {' '}Les chiffres du test portent sur la marge sans élargissement.
           </li>
+          {!fhOnly && <li>Appris sur un seul fichier, un modèle vaut pour ce réseau et cette période : plus l’historique est long, plus il est fiable. Sa marge vient des erreurs d’apprentissage, sans élargissement.</li>}
           <li>Le modèle ne connaît pas la météo : il n’annonce pas une averse avant que le niveau commence à baisser. Il prévoit surtout le retour à la normale.</li>
-          <li>Source d’apprentissage : {data.model.source}. Une prédiction n’utilise que les mesures antérieures à l’heure où elle est faite.</li>
+          <li>Source d’apprentissage{fhOnly ? '' : ' (faisceaux hertziens)'} : {data.model.source}. Une prédiction n’utilise que les mesures antérieures à l’heure où elle est faite.</li>
         </ul>
       </section>
     </div>
@@ -288,7 +334,8 @@ export function ForecastSummary({ refreshKey, onOpen }: { refreshKey: string; on
   if (error) return <div className="bg-white border border-slate-200 rounded-lg p-4 text-xs text-red-700">{error}</div>;
   if (!data) return <div className="h-40 bg-white border border-slate-200 rounded-lg animate-pulse" />;
   const hi = data.horizons_min.indexOf(data.horizon_min);
-  const loaded = data.scores[hi].loaded;
+  const loaded = data.overall;
+  const word = data.systems.every((s) => s.tech === 'microwave_18ghz') ? 'liaisons' : 'équipements';
   return (
     <section className="card p-6 space-y-4 text-xs">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -305,7 +352,7 @@ export function ForecastSummary({ refreshKey, onOpen }: { refreshKey: string; on
             <table className="w-full text-right">
               <thead className="text-slate-500 border-b border-slate-200">
                 <tr>
-                  <th className="py-1.5 pr-3 font-medium text-left">Liaison</th>
+                  <th className="py-1.5 pr-3 font-medium text-left">{word === 'liaisons' ? 'Liaison' : 'Équipement'}</th>
                   <th className="py-1.5 pr-3 font-medium">Mesuré (dBm)</th>
                   <th className="py-1.5 pr-3 font-medium">Prédit +{formatHorizon(data.horizon_min)} (dBm)</th>
                   <th className="py-1.5 pr-6 font-medium">Variation</th>
@@ -330,7 +377,7 @@ export function ForecastSummary({ refreshKey, onOpen }: { refreshKey: string; on
           </div>
           {loaded && (
             <p className="text-[11px] text-slate-500">
-              {data.links.length > 12 ? `Les 12 plus fortes variations sur ${data.links.length} liaisons.` : 'De la plus forte variation à la plus faible.'} Erreur vérifiée sur {loaded.n.toLocaleString('fr-FR')} prédictions : {db(loaded.rmse_model_db)} dB, contre {db(loaded.rmse_persistence_db)} dB sans modèle.
+              {data.links.length > 12 ? `Les 12 plus fortes variations sur ${data.links.length} ${word}.` : 'De la plus forte variation à la plus faible.'} Erreur vérifiée sur {loaded.n.toLocaleString('fr-FR')} prédictions : {db(loaded.rmse_model_db)} dB, contre {db(loaded.rmse_persistence_db)} dB sans modèle.
             </p>
           )}
         </>

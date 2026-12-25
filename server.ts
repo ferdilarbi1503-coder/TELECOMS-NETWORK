@@ -256,7 +256,7 @@ let agent1State: Agent1Result = runLogTrainingAgent({
   detectedOriginLabel: initialEuropeanFh
     ? 'Archive locale équipements FH — OpenRainER-CML (Lepida S.c.p.A., Italie)' +
       (initialDemoAlarms ? ` · ${initialDemoAlarms.alarms.length} alarme(s) dérivées des mesures` : '')
-    : 'Jeu de données interne (non live) — FH, mmWave, 2G, 3G, 4G, 5G NR',
+    : 'Jeu de données interne (non live) — FH, mmWave, TETRA, 2G, 3G, 4G, 5G NR',
   ingestionMethod: 'startup',
   detectedFormat: initialEuropeanFh ? 'csv' : 'sample',
   skippedRows: initialEuropeanFh?.skippedRows ?? 0,
@@ -1483,7 +1483,7 @@ async function startServer() {
       agent1State = runLogTrainingAgent({
         entries: rawLogEntries,
         sourceName: 'sample_telecom_logs_radio.csv (jeu intégré)',
-        detectedOriginLabel: 'Jeu de données interne (non live) — FH, mmWave, 2G, 3G, 4G, 5G NR',
+        detectedOriginLabel: 'Jeu de données interne (non live) — FH, mmWave, TETRA, 2G, 3G, 4G, 5G NR',
         ingestionMethod: 'startup',
         detectedFormat: 'sample',
         horizonMinutes: finiteOr(body?.horizonMinutes, agent1State.horizon_minutes),

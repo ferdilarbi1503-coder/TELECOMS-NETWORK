@@ -586,10 +586,10 @@ export function runSupervisor(input: SupervisorInput): SupervisionResponse {
     const thrRows = rows.filter((r) => isMeasured(r, 'throughput_mbps'));
     if (thrRows.length > 0) {
       const lr = thrRows[thrRows.length - 1];
-      const load = lr.throughput_mbps / Math.max(lr.capacity_mbps, 1);
+      const load = lr.throughput_mbps / Math.max(lr.capacity_mbps, 1e-6);
       const predThr = forecast?.predicted_throughput_mbps;
       const fLoad =
-        predThr && predThr.length > 0 ? predThr[predThr.length - 1] / Math.max(lr.capacity_mbps, 1) : null;
+        predThr && predThr.length > 0 ? predThr[predThr.length - 1] / Math.max(lr.capacity_mbps, 1e-6) : null;
       const worst = Math.max(load, fLoad ?? 0);
       const unit = system === 'acces_radio' ? 'Cellule' : 'Liaison';
       const horizon = formatHorizon(input.agent1.horizon_minutes);

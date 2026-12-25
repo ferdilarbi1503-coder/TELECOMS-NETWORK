@@ -101,7 +101,7 @@ function LinkCard({
       ) : !data ? (
         <div className="h-64 rounded-lg bg-slate-100 animate-pulse" />
       ) : detail && detail.measured.length > 0 ? (
-        <WideChart><ForecastChart detail={detail} horizon={data.horizon_min} /></WideChart>
+        <WideChart><ForecastChart detail={detail} horizon={data.horizon_min} local={link?.tech !== 'microwave_18ghz'} /></WideChart>
       ) : (
         <MeasuredOnly id={node.id} refreshKey={refreshKey} reason={reason} />
       )}

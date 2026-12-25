@@ -12,6 +12,7 @@ export function ThroughputForecast({ agent1 }: { agent1: Agent1Result }) {
   const t = agent1.training;
   if (!t.trained || nodes.length === 0) return null;
   const node = nodes.find((n) => n.node_id === selected) ?? nodes[0];
+  const mixed = new Set(nodes.map((n) => n.tech_type)).size > 1;
   const hist = node.history_throughput_mbps;
   const before = Array<number>(Math.max(0, hist.length - 1)).fill(NaN);
   const last = hist[hist.length - 1];
@@ -49,7 +50,11 @@ export function ThroughputForecast({ agent1 }: { agent1: Agent1Result }) {
       />
       <p className="text-slate-600">
         Appris sur {t.train_samples} relevés, vérifié sur {t.val_samples}
-        {t.rmse_mbps !== null ? ` · erreur ${t.rmse_mbps.toFixed(1).replace('.', ',')} Mbps d’un relevé au suivant` : ''}
+        {t.rmse_mbps === null
+          ? ''
+          : mixed
+            ? ` · erreur ${t.rmse_capacity_pct?.toFixed(1).replace('.', ',')} % de la capacité d’un relevé au suivant, tous systèmes confondus`
+            : ` · erreur ${t.rmse_mbps.toFixed(1).replace('.', ',')} Mbps d’un relevé au suivant`}
         {t.r2_score !== null ? ` · R² ${t.r2_score.toFixed(3).replace('.', ',')}` : ''}.
       </p>
     </section>

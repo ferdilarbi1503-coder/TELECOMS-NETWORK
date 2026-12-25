@@ -14,11 +14,14 @@ import { NumberField } from './NumberField';
 const PRESET_LABELS: Record<TechPresetId, string> = {
   microwave_18ghz: 'FH 18 GHz',
   mmwave_60ghz: 'mmWave 60 GHz',
+  tetra_400: 'TETRA 400 MHz',
   gsm_900: '2G GSM 900',
   umts_2100: '3G UMTS 2100',
   lte_1800: '4G LTE 1800',
   nr_5g_3500: '5G NR 3,5 GHz',
 };
+
+const mbps = (v: number) => v.toFixed(v < 1 ? 3 : v < 10 ? 1 : 0).replace('.', ',');
 
 const FIELD = 'w-full px-2.5 py-1.5 font-mono border border-slate-300 rounded-md';
 
@@ -159,9 +162,9 @@ export function Agent2TheoreticalView({
           <div className="grid grid-cols-2 gap-3 text-xs">
             <NumberField label="Distance (km)" value={params.distance_km} onChange={(v) => updateField('distance_km', v)} min={0.1} step={0.1} className={FIELD} />
 
-            <NumberField label="Fréquence (GHz)" value={params.frequency_ghz} onChange={(v) => updateField('frequency_ghz', v)} min={0.4} max={100} step={microwave ? 0.5 : 0.1} className={FIELD} />
+            <NumberField label="Fréquence (GHz)" value={params.frequency_ghz} onChange={(v) => updateField('frequency_ghz', v)} min={0.38} max={100} step={microwave ? 0.5 : 0.01} className={FIELD} />
 
-            <NumberField label="Bande passante (MHz)" value={params.bandwidth_mhz} onChange={(v) => updateField('bandwidth_mhz', v)} min={0.1} step={params.bandwidth_mhz < 5 ? 0.1 : 5} className={FIELD} />
+            <NumberField label="Bande passante (MHz)" value={params.bandwidth_mhz} onChange={(v) => updateField('bandwidth_mhz', v)} min={0.01} step={params.bandwidth_mhz < 0.1 ? 0.005 : params.bandwidth_mhz < 5 ? 0.1 : 5} className={FIELD} />
 
             <NumberField label="Puissance Tx (dBm)" value={params.tx_power_dbm} onChange={(v) => updateField('tx_power_dbm', v)} step={1} className={FIELD} />
 
@@ -248,11 +251,11 @@ export function Agent2TheoreticalView({
             <div>
               <div className="text-xs text-slate-500">Capacité Shannon / Utile</div>
               <div className="text-lg font-mono font-semibold text-slate-900 mt-0.5">
-                {sim.shannon_capacity_mbps.toFixed(0)}{' '}
+                {mbps(sim.shannon_capacity_mbps)}{' '}
                 <span className="text-xs font-normal text-slate-500">Mbps</span>
               </div>
               <div className="text-[11px] font-mono text-slate-500">
-                Utile {sim.effective_capacity_mbps.toFixed(0)} Mbps
+                Utile {mbps(sim.effective_capacity_mbps)} Mbps
               </div>
             </div>
             <div>
